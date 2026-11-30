@@ -4,6 +4,9 @@ members = [
     "crates/tether-core",
     "crates/tether-cli",
 ]
+exclude = [
+    "apps/tether-desktop/src-tauri",
+]
 
 [workspace.package]
 version = "0.1.0"

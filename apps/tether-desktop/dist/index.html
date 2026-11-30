@@ -1,0 +1,281 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>TetherDesk</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="shell">
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-mark">
+          <span class="dot cyan"></span>
+          <span class="bridge"></span>
+          <span class="dot mint"></span>
+        </div>
+        <div>
+          <h1>TetherDesk</h1>
+          <p class="subtitle">Zero-Relay P2P Mesh</p>
+        </div>
+      </div>
+
+      <nav class="nav">
+        <button class="nav-btn active" data-view="mesh">
+          <span class="nav-icon">⬡</span>
+          <span>设备网络</span>
+        </button>
+        <button class="nav-btn" data-view="assist">
+          <span class="nav-icon">⚡</span>
+          <span>临时协助</span>
+          <span id="assist-badge" class="pill hidden">运行中</span>
+        </button>
+        <button class="nav-btn" data-view="doctor">
+          <span class="nav-icon">🩺</span>
+          <span>全链路体检</span>
+        </button>
+        <button class="nav-btn" data-view="peers">
+          <span class="nav-icon">🌐</span>
+          <span>公共节点</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div class="isolation-card">
+          <div class="iso-header">
+            <span class="status-dot" id="mesh-status-dot"></span>
+            <strong id="iso-mode-label">Isolated 模式</strong>
+          </div>
+          <div class="iso-meta" id="iso-rpc-label">RPC 127.0.0.1:15899</div>
+          <div class="iso-safe">不触碰生产 10.126.126.0/24</div>
+        </div>
+      </div>
+    </aside>
+
+    <main class="content">
+      <!-- VIEW 1: MESH -->
+      <section id="view-mesh" class="view active">
+        <header class="view-header">
+          <div>
+            <h2>加密 P2P 设备网络</h2>
+            <p class="muted" id="mesh-subtitle">加载状态中…</p>
+          </div>
+          <div class="actions">
+            <button class="btn secondary" id="btn-refresh-mesh">刷新设备 & 同步 SSH</button>
+            <button class="btn secondary" id="btn-export-pack">导出加入口令</button>
+            <button class="btn danger hidden" id="btn-stop-mesh">停止隔离实例</button>
+          </div>
+        </header>
+
+        <div class="stats-grid">
+          <div class="stat-card">
+            <div class="stat-label">网络标识</div>
+            <div class="stat-value" id="stat-net">未加入</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-label">虚拟子网 / 本机 IP</div>
+            <div class="stat-value mono" id="stat-ip">-</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-label">在线远端设备</div>
+            <div class="stat-value" id="stat-peers">0</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-label">IDE / SSH 同步</div>
+            <div class="stat-value" id="stat-ssh">托管区块就绪</div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h3>在线设备列表</h3>
+            <span class="muted small">自动无损维护 `~/.ssh/config` 托管区块，供 Antigravity / VS Code / Cursor 发现</span>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>主机名</th>
+                  <th>虚拟 IP</th>
+                  <th>链路状态</th>
+                  <th>RTT</th>
+                  <th>RustDesk :21118</th>
+                  <th>SSH :22</th>
+                  <th>快捷操作</th>
+                </tr>
+              </thead>
+              <tbody id="devices-tbody">
+                <tr><td colspan="7" class="empty">暂无运行中的隔离网络，请在下方「创建」或「加入」网络。</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="two-col">
+          <div class="card">
+            <h3>创建新加密网络 (`tether init`)</h3>
+            <div class="form-grid">
+              <label>
+                网络名称前缀（可选）
+                <input id="init-name" type="text" placeholder="例如 studio" />
+              </label>
+              <label>
+                固定虚拟 IP（可选，留空自动分配 `.1`）
+                <input id="init-ip" type="text" placeholder="自动避开 10.126.126.0/24" />
+              </label>
+            </div>
+            <div class="check-row">
+              <label class="checkbox"><input type="checkbox" id="init-pin" checked /> 启用 6 位 PIN 口令加密 (Argon2id + AEAD)</label>
+              <label class="checkbox"><input type="checkbox" id="init-notun" checked /> 免提权模式 (`--no-tun`)</label>
+            </div>
+            <button class="btn primary" id="btn-init-mesh">探活公共节点并初始化网络</button>
+            <div id="init-result" class="result-box hidden"></div>
+          </div>
+
+          <div class="card">
+            <h3>加入已有网络 (`tether join`)</h3>
+            <label>
+              配对口令 (`tether://v1:...`)
+              <textarea id="join-token" rows="3" placeholder="粘贴 tether://v1:..."></textarea>
+            </label>
+            <div class="form-grid">
+              <label>
+                PIN（如口令已加密）
+                <input id="join-pin" type="password" placeholder="6 位数字 PIN" />
+              </label>
+              <label>
+                固定虚拟 IP（可选，留空 DHCP 自动分配）
+                <input id="join-ip" type="text" placeholder="DHCP 自动防冲突" />
+              </label>
+            </div>
+            <div class="check-row">
+              <label class="checkbox"><input type="checkbox" id="join-notun" checked /> 免提权模式 (`--no-tun`)</label>
+            </div>
+            <div class="actions">
+              <button class="btn secondary" id="btn-inspect-token">预检口令与 SSH 指纹</button>
+              <button class="btn primary" id="btn-join-mesh">加入网络</button>
+            </div>
+            <div id="join-preview" class="result-box hidden"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW 2: ASSIST -->
+      <section id="view-assist" class="view">
+        <header class="view-header">
+          <div>
+            <h2>临时一键远程协助 (`--no-tun` 零提权)</h2>
+            <p class="muted">不创建虚拟网卡、无需 sudo、免疫 FlClash/Clash TUN 冲突；退出自动清理，零后台残留。</p>
+          </div>
+          <div class="actions">
+            <button class="btn danger hidden" id="btn-stop-assist">立即结束并清理隧道</button>
+          </div>
+        </header>
+
+        <div id="assist-active-panel" class="card highlight hidden"></div>
+
+        <div class="two-col">
+          <div class="card">
+            <h3>我是协助方（发起临时隧道）</h3>
+            <p class="muted small">将远端 RustDesk 21118 通过加密 P2P 映射至本机 `127.0.0.1:<端口>`。</p>
+            <div class="form-grid">
+              <label>
+                本机映射端口
+                <input id="assist-port" type="number" value="21128" />
+              </label>
+              <label class="checkbox align-end">
+                <input type="checkbox" id="assist-pin" /> 启用 6 位 PIN 加密口令
+              </label>
+            </div>
+            <button class="btn primary" id="btn-assist-host">发起临时协助会话</button>
+          </div>
+
+          <div class="card">
+            <h3>我是被协助方（接受临时协助）</h3>
+            <p class="muted small">临时开启直连并在会话关闭时自动还原 `RustDesk2.toml`，绝不留后门。</p>
+            <label>
+              协助口令 (`tether://v1:...`)
+              <textarea id="assist-join-token" rows="3" placeholder="粘贴协助方发来的临时口令"></textarea>
+            </label>
+            <label>
+              PIN（如加密）
+              <input id="assist-join-pin" type="password" placeholder="可选 6 位 PIN" />
+            </label>
+            <button class="btn primary" id="btn-assist-join">接入临时协助隧道</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW 3: DOCTOR -->
+      <section id="view-doctor" class="view">
+        <header class="view-header">
+          <div>
+            <h2>全链路卡顿与代理体检仪 (`tether doctor`)</h2>
+            <p class="muted">默认 100% 纯只读零副作用；涉及代理软件绝不自动篡改配置文件。</p>
+          </div>
+          <div class="actions">
+            <button class="btn primary" id="btn-run-doctor">开始全链路体检</button>
+          </div>
+        </header>
+
+        <div id="doctor-checks" class="checks-list">
+          <div class="card empty">点击右上角「开始全链路体检」，检查 EasyTier、公共节点、FlClash TUN、RustDesk 21118、硬件编码与系统权限。</div>
+        </div>
+
+        <div id="doctor-fixes-card" class="card hidden">
+          <h3>交互式安全修复（逐项确认后执行）</h3>
+          <div id="doctor-fixes-list" class="fix-list"></div>
+        </div>
+
+        <div id="doctor-yaml-card" class="card hidden">
+          <div class="card-header">
+            <h3>FlClash / Clash / Mihomo 覆写 YAML 建议（手动复制）</h3>
+            <button class="btn secondary small-btn" id="btn-copy-yaml">复制 YAML</button>
+          </div>
+          <pre id="doctor-yaml" class="code-block"></pre>
+        </div>
+      </section>
+
+      <!-- VIEW 4: PEERS -->
+      <section id="view-peers" class="view">
+        <header class="view-header">
+          <div>
+            <h2>公共引导节点自愈引擎 (`tether peers refresh`)</h2>
+            <p class="muted">DoH 绕过 Fake-IP + 32 字节协议握手探活 + `blake3` 确定性全网汇合排序。</p>
+          </div>
+          <div class="actions">
+            <button class="btn secondary" id="btn-probe-peers">仅探活预览</button>
+            <button class="btn primary" id="btn-apply-peers">探活并更新配置</button>
+          </div>
+        </header>
+
+        <div id="peers-summary" class="card hidden"></div>
+
+        <div class="card">
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>节点 URI</th>
+                  <th>真实 IP</th>
+                  <th>状态</th>
+                  <th>真实 RTT</th>
+                  <th>绕过 Fake-IP</th>
+                  <th>探活详情</th>
+                </tr>
+              </thead>
+              <tbody id="peers-tbody">
+                <tr><td colspan="6" class="empty">点击「仅探活预览」检测当前可用公共节点。</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+  <script src="app.js"></script>
+</body>
+</html>

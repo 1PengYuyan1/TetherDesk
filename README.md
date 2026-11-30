@@ -51,11 +51,22 @@ flowchart LR
 
 ## 快速开始
 
-### 构建
+### 方式一：官方一键安装（CLI）
 
 ```bash
+curl -fsSL https://raw.githubusercontent.com/tetherdesk/tetherdesk/main/scripts/install.sh | bash
+```
+
+### 方式二：源码构建 CLI 与 Phase 2 Tauri v2 桌面端
+
+```bash
+# 1. 构建并安装 CLI (`tether`) 到 ~/.cargo/bin
+cargo install --path crates/tether-cli
+
+# 2. 构建并运行 Phase 2 桌面端（Tauri v2 + 系统托盘，直接复用 tether-core）
+cd apps/tether-desktop/src-tauri
 cargo build --release
-# 二进制位于 ./target/release/tether
+./target/release/tether-desktop
 ```
 
 ### 1. 初始化加密网络（设备 A）
