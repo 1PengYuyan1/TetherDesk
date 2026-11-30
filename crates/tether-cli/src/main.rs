@@ -819,6 +819,8 @@ async fn cmd_list(args: ListArgs) -> Result<()> {
         .filter(|p| !p.is_public_server)
         .collect();
 
+    let node_status = easytier::query_node_status(&cfg);
+
     #[derive(serde::Serialize)]
     struct EnrichedPeer {
         hostname: String,
@@ -829,24 +831,57 @@ async fn cmd_list(args: ListArgs) -> Result<()> {
         loss_rate: String,
         rustdesk_21118: bool,
         ssh_22: bool,
+        rustdesk_target: String,
+        ssh_host: String,
+        ssh_port: Option<u16>,
         is_local: bool,
     }
 
     let mut rows = Vec::with_capacity(mesh_nodes.len());
     for p in mesh_nodes {
-        let (rd_ok, ssh_ok) = if p.ipv4.is_empty() {
-            (false, false)
-        } else {
-            let target = if p.is_local {
-                "127.0.0.1".to_string()
-            } else {
-                p.ipv4.clone()
-            };
+        let (rd_ok, ssh_ok, rd_target, ssh_host, ssh_port) = if p.ipv4.is_empty() {
+            (false, false, String::new(), String::new(), None)
+        } else if p.is_local {
             let (r, s) = tokio::join!(
-                rustdesk::probe_tcp_port(&target, RUSTDESK_DIRECT_PORT, Duration::from_millis(700)),
-                rustdesk::probe_tcp_port(&target, 22, Duration::from_millis(700)),
+                rustdesk::probe_tcp_port(
+                    "127.0.0.1",
+                    RUSTDESK_DIRECT_PORT,
+                    Duration::from_millis(700)
+                ),
+                rustdesk::probe_tcp_port("127.0.0.1", 22, Duration::from_millis(700)),
             );
-            (r, s)
+            (r, s, p.ipv4.clone(), p.ipv4.clone(), None)
+        } else if node_status.no_tun {
+            // Zero-sudo, zero-FlClash-conflict dynamic loopback port-forwarding!
+            let rd_fwd = easytier::ensure_port_forward(&cfg, &p.ipv4, RUSTDESK_DIRECT_PORT).ok();
+            let ssh_fwd = easytier::ensure_port_forward(&cfg, &p.ipv4, 22).ok();
+            let rd_ok = match &rd_fwd {
+                Some((_, lp)) => {
+                    rustdesk::probe_tcp_port("127.0.0.1", *lp, Duration::from_millis(800)).await
+                }
+                None => false,
+            };
+            let ssh_ok = match &ssh_fwd {
+                Some((_, lp)) => {
+                    rustdesk::probe_tcp_port("127.0.0.1", *lp, Duration::from_millis(800)).await
+                }
+                None => false,
+            };
+            let rd_t = rd_fwd
+                .as_ref()
+                .map(|(bind, _)| bind.clone())
+                .unwrap_or_else(|| p.ipv4.clone());
+            let (sh, sp) = match ssh_fwd {
+                Some((_, lp)) => ("127.0.0.1".to_string(), Some(lp)),
+                None => (p.ipv4.clone(), None),
+            };
+            (rd_ok, ssh_ok, rd_t, sh, sp)
+        } else {
+            let (r, s) = tokio::join!(
+                rustdesk::probe_tcp_port(&p.ipv4, RUSTDESK_DIRECT_PORT, Duration::from_millis(700)),
+                rustdesk::probe_tcp_port(&p.ipv4, 22, Duration::from_millis(700)),
+            );
+            (r, s, p.ipv4.clone(), p.ipv4.clone(), None)
         };
 
         let link = if p.is_local {
@@ -866,6 +901,9 @@ async fn cmd_list(args: ListArgs) -> Result<()> {
             loss_rate: p.loss_rate,
             rustdesk_21118: rd_ok,
             ssh_22: ssh_ok,
+            rustdesk_target: rd_target,
+            ssh_host,
+            ssh_port,
             is_local: p.is_local,
         });
     }
@@ -878,9 +916,9 @@ async fn cmd_list(args: ListArgs) -> Result<()> {
             .filter(|r| !r.is_local && !r.ipv4.is_empty())
             .map(|r| SshHostEntry {
                 alias: r.ssh_alias.clone(),
-                hostname_ip: r.ipv4.clone(),
+                hostname_ip: r.ssh_host.clone(),
                 user: None,
-                port: None,
+                port: r.ssh_port,
             })
             .collect();
         if let Ok(ssh_cfg_path) = ssh::default_ssh_config_path() {
@@ -957,13 +995,15 @@ async fn cmd_list(args: ListArgs) -> Result<()> {
 
 async fn cmd_open(args: OpenArgs) -> Result<()> {
     let cfg = TetherConfig::load_or_default()?;
+    let node_status = easytier::query_node_status(&cfg);
 
-    // Allow direct IP or `127.0.0.1:<port>` (Assist mode) without requiring active mesh lookup
-    let resolved_target = if args.host.parse::<Ipv4Addr>().is_ok()
-        || args.host.starts_with("127.0.0.1:")
+    // Allow direct `127.0.0.1:<port>` (Assist mode) without requiring active mesh lookup
+    let (resolved_ip, direct_override) = if args.host.starts_with("127.0.0.1:")
         || args.host.contains(':')
     {
-        args.host.clone()
+        (args.host.clone(), true)
+    } else if args.host.parse::<Ipv4Addr>().is_ok() {
+        (args.host.clone(), false)
     } else {
         let peers_list = easytier::query_peers(&cfg)?;
         let query = args.host.to_lowercase();
@@ -974,7 +1014,7 @@ async fn cmd_open(args: OpenArgs) -> Result<()> {
                     || p.ipv4 == args.host)
         });
         match matched {
-            Some(p) if !p.ipv4.is_empty() => p.ipv4,
+            Some(p) if !p.ipv4.is_empty() => (p.ipv4, false),
             _ => bail!(
                 "Device `{}` not found in active TetherDesk mesh. Run `tether list` to see online devices.",
                 args.host
@@ -983,22 +1023,52 @@ async fn cmd_open(args: OpenArgs) -> Result<()> {
     };
 
     if args.ssh {
+        let (ssh_host, ssh_port) = if !direct_override && node_status.running && node_status.no_tun
+        {
+            let (bind, port) = easytier::ensure_port_forward(&cfg, &resolved_ip, 22)?;
+            println!(
+                "{} Zero-TUN loopback forward active: {} -> {}:22",
+                "==>".cyan().bold(),
+                bind.green(),
+                resolved_ip
+            );
+            ("127.0.0.1".to_string(), Some(port))
+        } else {
+            (resolved_ip.clone(), None)
+        };
         let dest = match &args.user {
-            Some(u) => format!("{u}@{resolved_target}"),
-            None => resolved_target.clone(),
+            Some(u) => format!("{u}@{ssh_host}"),
+            None => ssh_host,
         };
         println!("{} Connecting via SSH to {}...", "==>".cyan().bold(), dest);
-        let status = StdCommand::new("ssh").arg(&dest).status()?;
+        let mut cmd = StdCommand::new("ssh");
+        if let Some(p) = ssh_port {
+            cmd.args(["-p", &p.to_string()]);
+        }
+        let status = cmd.arg(&dest).status()?;
         if !status.success() {
             bail!("ssh exited with {status}");
         }
     } else {
+        let rd_target = if !direct_override && node_status.running && node_status.no_tun {
+            let (bind, _) =
+                easytier::ensure_port_forward(&cfg, &resolved_ip, RUSTDESK_DIRECT_PORT)?;
+            println!(
+                "{} Zero-TUN loopback forward active: {} -> {}:21118",
+                "==>".cyan().bold(),
+                bind.green(),
+                resolved_ip
+            );
+            bind
+        } else {
+            resolved_ip
+        };
         println!(
             "{} Launching RustDesk direct connection to {}...",
             "==>".cyan().bold(),
-            resolved_target.green()
+            rd_target.green()
         );
-        current_platform().launch_rustdesk_connect(&resolved_target)?;
+        current_platform().launch_rustdesk_connect(&rd_target)?;
     }
     Ok(())
 }

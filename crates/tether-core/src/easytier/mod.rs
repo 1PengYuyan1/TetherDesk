@@ -45,6 +45,14 @@ pub struct LocalNodeStatus {
     pub version: Option<String>,
     pub peer_count: usize,
     pub pid: Option<u32>,
+    pub no_tun: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct PortForwardEntry {
+    pub proto: String,
+    pub bind_addr: String,
+    pub dst_addr: String,
 }
 
 /// Locates `easytier-core` and `easytier-cli` in `~/.tetherdesk/bin` first, then standard PATH/system locations.
@@ -473,6 +481,7 @@ pub fn query_node_status(cfg: &TetherConfig) -> LocalNodeStatus {
             version: None,
             peer_count: 0,
             pid,
+            no_tun: false,
         };
     };
 
@@ -488,6 +497,7 @@ pub fn query_node_status(cfg: &TetherConfig) -> LocalNodeStatus {
             version: None,
             peer_count: 0,
             pid,
+            no_tun: false,
         };
     };
 
@@ -500,6 +510,7 @@ pub fn query_node_status(cfg: &TetherConfig) -> LocalNodeStatus {
             version: None,
             peer_count: 0,
             pid,
+            no_tun: false,
         };
     }
 
@@ -509,6 +520,11 @@ pub fn query_node_status(cfg: &TetherConfig) -> LocalNodeStatus {
         .iter()
         .filter(|p| !p.is_public_server && !p.is_local)
         .count();
+    let no_tun = val
+        .get("config")
+        .and_then(|v| v.as_str())
+        .map(|s| s.contains("no_tun = true"))
+        .unwrap_or(false);
 
     LocalNodeStatus {
         running: true,
@@ -528,7 +544,148 @@ pub fn query_node_status(cfg: &TetherConfig) -> LocalNodeStatus {
             .map(String::from),
         peer_count: mesh_peers,
         pid,
+        no_tun,
     }
+}
+
+/// Lists active EasyTier dynamic port-forward rules from the configured RPC portal.
+pub fn list_port_forwards(cfg: &TetherConfig) -> Result<Vec<PortForwardEntry>> {
+    cfg.validate_isolation()?;
+    let bins =
+        find_binaries(cfg).ok_or_else(|| TetherError::EasyTier("easytier-cli not found".into()))?;
+    let out = Command::new(&bins.cli)
+        .args([
+            "-p",
+            &cfg.rpc_portal(),
+            "-o",
+            "json",
+            "port-forward",
+            "list",
+        ])
+        .output()
+        .map_err(|e| TetherError::EasyTier(format!("failed to query port-forwards: {e}")))?;
+    if !out.status.success() {
+        return Ok(Vec::new());
+    }
+    Ok(parse_port_forward_json(&String::from_utf8_lossy(
+        &out.stdout,
+    )))
+}
+
+pub fn parse_port_forward_json(raw: &str) -> Vec<PortForwardEntry> {
+    let Ok(val) = serde_json::from_str::<serde_json::Value>(raw) else {
+        return Vec::new();
+    };
+    let Some(cfgs) = val.get("cfgs").and_then(|v| v.as_array()) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for item in cfgs {
+        let proto = match item.get("socket_type").or_else(|| item.get("proto")) {
+            Some(v) if v.as_u64() == Some(0) => "tcp".to_string(),
+            Some(v) if v.as_u64() == Some(1) => "udp".to_string(),
+            Some(v) => v.as_str().unwrap_or("tcp").to_ascii_lowercase(),
+            None => "tcp".to_string(),
+        };
+        let bind_addr = extract_addr_field(item.get("bind_addr"));
+        let dst_addr = extract_addr_field(item.get("dst_addr"));
+        if let (Some(b), Some(d)) = (bind_addr, dst_addr) {
+            out.push(PortForwardEntry {
+                proto,
+                bind_addr: b,
+                dst_addr: d,
+            });
+        }
+    }
+    out
+}
+
+fn extract_addr_field(val: Option<&serde_json::Value>) -> Option<String> {
+    let v = val?;
+    if let Some(s) = v.as_str() {
+        return Some(s.to_string());
+    }
+    // EasyTier v2.6.4 encodes SocketAddr as {"port": 21299, "ip": {"Ipv4": {"addr": 2130706433}}}
+    let port = v.get("port").and_then(|p| p.as_u64())?;
+    if let Some(v4_num) = v
+        .pointer("/ip/Ipv4/addr")
+        .or_else(|| v.pointer("/addr/v4/addr"))
+        .or_else(|| v.pointer("/v4/addr"))
+        .and_then(|a| a.as_u64())
+    {
+        let ip = std::net::Ipv4Addr::from(v4_num as u32);
+        return Some(format!("{ip}:{port}"));
+    }
+    None
+}
+
+/// Computes a deterministic preferred local loopback port for a remote mesh IP & service port,
+/// e.g. `10.127.x.2:21118` -> `21202`, `10.127.x.2:22` -> `22102`.
+pub fn preferred_forward_port(remote_ip: &str, remote_port: u16) -> u16 {
+    let last_octet: u16 = remote_ip
+        .parse::<std::net::Ipv4Addr>()
+        .map(|ip| u16::from(ip.octets()[3]))
+        .unwrap_or(10);
+    match remote_port {
+        21118 => 21200u16.saturating_add(last_octet),
+        22 => 22100u16.saturating_add(last_octet),
+        other => 23000u16.saturating_add((other % 1000).saturating_add(last_octet)),
+    }
+}
+
+/// Idempotently ensures a local TCP loopback forward (`127.0.0.1:<local_port> -> <remote_ip>:<remote_port>`)
+/// on the running EasyTier instance. Enables zero-sudo, zero-FlClash-conflict RustDesk & SSH even in `--no-tun` Mesh mode!
+pub fn ensure_port_forward(
+    cfg: &TetherConfig,
+    remote_ip: &str,
+    remote_port: u16,
+) -> Result<(String, u16)> {
+    cfg.validate_isolation()?;
+    let target = format!("{remote_ip}:{remote_port}");
+
+    if let Ok(existing) = list_port_forwards(cfg) {
+        if let Some(hit) = existing
+            .into_iter()
+            .find(|e| e.dst_addr == target && e.bind_addr.starts_with("127.0.0.1:"))
+        {
+            if let Some(p) = hit
+                .bind_addr
+                .rsplit(':')
+                .next()
+                .and_then(|s| s.parse::<u16>().ok())
+            {
+                return Ok((hit.bind_addr, p));
+            }
+        }
+    }
+
+    let bins =
+        find_binaries(cfg).ok_or_else(|| TetherError::EasyTier("easytier-cli not found".into()))?;
+    let preferred = preferred_forward_port(remote_ip, remote_port);
+    let local_port = pick_free_local_port(preferred);
+    let bind = format!("127.0.0.1:{local_port}");
+
+    let out = Command::new(&bins.cli)
+        .args([
+            "-p",
+            &cfg.rpc_portal(),
+            "port-forward",
+            "add",
+            "tcp",
+            &bind,
+            &target,
+        ])
+        .output()
+        .map_err(|e| TetherError::EasyTier(format!("failed to add port-forward: {e}")))?;
+
+    if !out.status.success() {
+        let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        return Err(TetherError::EasyTier(format!(
+            "easytier-cli port-forward add {bind} -> {target} failed: {stderr}"
+        )));
+    }
+
+    Ok((bind, local_port))
 }
 
 /// Configuration for an ephemeral zero-TUN (`--no-tun` + `--port-forward`) Assist tunnel.
@@ -712,5 +869,23 @@ mod tests {
     #[test]
     fn default_assist_rpc_never_collides_with_protected() {
         assert_ne!(crate::config::DEFAULT_ASSIST_RPC_PORT, PROTECTED_RPC_PORT);
+    }
+
+    #[test]
+    fn parses_live_easytier_port_forward_json() {
+        let sample = r#"{
+          "cfgs": [
+            {
+              "bind_addr": { "port": 21299, "ip": { "Ipv4": { "addr": 2130706433 } } },
+              "dst_addr":  { "port": 21118, "ip": { "Ipv4": { "addr": 176159490 } } },
+              "socket_type": 0
+            }
+          ]
+        }"#;
+        let list = parse_port_forward_json(sample);
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].proto, "tcp");
+        assert_eq!(list[0].bind_addr, "127.0.0.1:21299");
+        assert_eq!(list[0].dst_addr, "10.127.251.2:21118");
     }
 }

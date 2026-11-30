@@ -87,15 +87,19 @@ function renderOverview(data) {
         const ssh = d.ssh_22
           ? `<span class="badge pass">✓ Open</span>`
           : `<span class="muted">–</span>`;
+        const rdTarget = d.rustdesk_target || d.ipv4;
         const ops = d.is_local
           ? `<span class="muted small">本机</span>`
           : `<div class="actions">
-               <button class="btn primary small-btn" onclick="openDevice('${escapeHtml(d.ipv4)}', false)">RustDesk</button>
+               <button class="btn primary small-btn" onclick="openDevice('${escapeHtml(rdTarget)}', false)">RustDesk</button>
                <button class="btn secondary small-btn" onclick="openDevice('${escapeHtml(d.ssh_alias)}', true)">SSH</button>
              </div>`;
+        const ipSub = d.rustdesk_target && d.rustdesk_target !== d.ipv4
+          ? `<div class="muted small mono">映射 ${escapeHtml(d.rustdesk_target)}</div>`
+          : "";
         return `<tr>
           <td><strong>${escapeHtml(d.hostname)}</strong><div class="muted small mono">${escapeHtml(d.is_local ? "" : d.ssh_alias)}</div></td>
-          <td class="mono">${escapeHtml(d.ipv4 || "-")}</td>
+          <td class="mono">${escapeHtml(d.ipv4 || "-")}${ipSub}</td>
           <td>${linkBadge}</td>
           <td class="mono">${escapeHtml(d.rtt_ms === "-" ? "-" : `${d.rtt_ms} ms`)}</td>
           <td>${rd}</td>

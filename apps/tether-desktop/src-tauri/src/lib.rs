@@ -60,6 +60,9 @@ struct EnrichedDevice {
     hostname: String,
     ssh_alias: String,
     ipv4: String,
+    rustdesk_target: String,
+    ssh_host: String,
+    ssh_port: Option<u16>,
     link: String,
     is_p2p: bool,
     rtt_ms: String,
@@ -177,22 +180,55 @@ async fn get_overview(
                 .collect();
 
             for p in mesh_nodes {
-                let (rd_ok, ssh_ok) = if p.ipv4.is_empty() {
-                    (false, false)
-                } else {
-                    let target = if p.is_local {
-                        "127.0.0.1".to_string()
-                    } else {
-                        p.ipv4.clone()
-                    };
-                    tokio::join!(
+                let (rd_ok, ssh_ok, rd_target, ssh_host, ssh_port) = if p.ipv4.is_empty() {
+                    (false, false, String::new(), String::new(), None)
+                } else if p.is_local {
+                    let (r, s) = tokio::join!(
                         rustdesk::probe_tcp_port(
-                            &target,
+                            "127.0.0.1",
                             RUSTDESK_DIRECT_PORT,
                             Duration::from_millis(600)
                         ),
-                        rustdesk::probe_tcp_port(&target, 22, Duration::from_millis(600)),
-                    )
+                        rustdesk::probe_tcp_port("127.0.0.1", 22, Duration::from_millis(600)),
+                    );
+                    (r, s, p.ipv4.clone(), p.ipv4.clone(), None)
+                } else if node.no_tun {
+                    let rd_fwd =
+                        easytier::ensure_port_forward(&cfg, &p.ipv4, RUSTDESK_DIRECT_PORT).ok();
+                    let ssh_fwd = easytier::ensure_port_forward(&cfg, &p.ipv4, 22).ok();
+                    let rd_ok = match &rd_fwd {
+                        Some((_, lp)) => {
+                            rustdesk::probe_tcp_port("127.0.0.1", *lp, Duration::from_millis(700))
+                                .await
+                        }
+                        None => false,
+                    };
+                    let ssh_ok = match &ssh_fwd {
+                        Some((_, lp)) => {
+                            rustdesk::probe_tcp_port("127.0.0.1", *lp, Duration::from_millis(700))
+                                .await
+                        }
+                        None => false,
+                    };
+                    let rd_t = rd_fwd
+                        .as_ref()
+                        .map(|(bind, _)| bind.clone())
+                        .unwrap_or_else(|| p.ipv4.clone());
+                    let (sh, sp) = match ssh_fwd {
+                        Some((_, lp)) => ("127.0.0.1".to_string(), Some(lp)),
+                        None => (p.ipv4.clone(), None),
+                    };
+                    (rd_ok, ssh_ok, rd_t, sh, sp)
+                } else {
+                    let (r, s) = tokio::join!(
+                        rustdesk::probe_tcp_port(
+                            &p.ipv4,
+                            RUSTDESK_DIRECT_PORT,
+                            Duration::from_millis(600)
+                        ),
+                        rustdesk::probe_tcp_port(&p.ipv4, 22, Duration::from_millis(600)),
+                    );
+                    (r, s, p.ipv4.clone(), p.ipv4.clone(), None)
                 };
 
                 let is_p2p = p.cost.eq_ignore_ascii_case("p2p");
@@ -208,6 +244,9 @@ async fn get_overview(
                     ssh_alias: ssh::alias_for_host(&p.hostname),
                     hostname: p.hostname,
                     ipv4: p.ipv4,
+                    rustdesk_target: rd_target,
+                    ssh_host,
+                    ssh_port,
                     link,
                     is_p2p,
                     rtt_ms: p.lat_ms,
@@ -224,9 +263,9 @@ async fn get_overview(
                     .filter(|d| !d.is_local && !d.ipv4.is_empty())
                     .map(|d| SshHostEntry {
                         alias: d.ssh_alias.clone(),
-                        hostname_ip: d.ipv4.clone(),
+                        hostname_ip: d.ssh_host.clone(),
                         user: None,
-                        port: None,
+                        port: d.ssh_port,
                     })
                     .collect();
                 if let Ok(path) = ssh::default_ssh_config_path() {
@@ -857,6 +896,7 @@ pub fn run() {
                 tray_builder = tray_builder.icon(icon.clone());
             }
             let _tray = tray_builder.build(app)?;
+            show_main_window(app.handle());
             Ok(())
         })
         .on_window_event(|window, event| {
