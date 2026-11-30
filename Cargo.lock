@@ -1696,6 +1696,7 @@ name = "tether-cli"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "chrono",
  "clap",
  "comfy-table",
  "dialoguer",
@@ -1712,7 +1713,6 @@ dependencies = [
 name = "tether-core"
 version = "0.1.0"
 dependencies = [
- "anyhow",
  "argon2",
  "base64 0.22.1",
  "blake3",

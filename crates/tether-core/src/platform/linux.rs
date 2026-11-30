@@ -137,6 +137,7 @@ impl PlatformAdapter for LinuxPlatform {
         service_name: &str,
         easytier_bin: &str,
         config_path: &str,
+        rpc_portal: &str,
         _log_dir: &str,
     ) -> String {
         format!(
@@ -147,7 +148,7 @@ Wants=network-online.target
 
 [Service]
 Type=simple
-ExecStart={easytier_bin} -c {config_path}
+ExecStart={easytier_bin} -c {config_path} --rpc-portal {rpc_portal}
 Restart=always
 RestartSec=3
 

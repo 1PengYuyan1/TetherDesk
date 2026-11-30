@@ -83,6 +83,7 @@ pub trait PlatformAdapter: Send + Sync {
         service_name: &str,
         easytier_bin: &str,
         config_path: &str,
+        rpc_portal: &str,
         log_dir: &str,
     ) -> String;
 }

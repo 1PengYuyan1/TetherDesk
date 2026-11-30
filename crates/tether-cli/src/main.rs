@@ -6,9 +6,7 @@ use std::time::Duration;
 use anyhow::{bail, Context, Result};
 use chrono::Utc;
 use clap::{Args, Parser, Subcommand, ValueEnum};
-use comfy_table::{
-    presets::UTF8_FULL_CONDENSED, Attribute, Cell, Color, ContentArrangement, Table,
-};
+use comfy_table::{presets::UTF8_FULL_CONDENSED, Attribute, Cell, Color, Table};
 use dialoguer::{Confirm, Password};
 use owo_colors::OwoColorize;
 
@@ -519,6 +517,7 @@ async fn cmd_join(args: JoinArgs) -> Result<()> {
             &cfg.service_name,
             &bins.core.to_string_lossy(),
             &cfg.easytier_config_path().to_string_lossy(),
+            &cfg.rpc_portal(),
             &cfg.log_dir().to_string_lossy(),
         );
         let svc_path = cfg.data_dir.join(format!("{}.unit", cfg.service_name));
@@ -902,19 +901,16 @@ async fn cmd_list(args: ListArgs) -> Result<()> {
     }
 
     let mut table = Table::new();
-    table
-        .load_preset(UTF8_FULL_CONDENSED)
-        .set_content_arrangement(ContentArrangement::Dynamic)
-        .set_header(vec![
-            Cell::new("Hostname").add_attribute(Attribute::Bold),
-            Cell::new("Virtual IP").add_attribute(Attribute::Bold),
-            Cell::new("Link").add_attribute(Attribute::Bold),
-            Cell::new("RTT (ms)").add_attribute(Attribute::Bold),
-            Cell::new("Loss").add_attribute(Attribute::Bold),
-            Cell::new("RustDesk :21118").add_attribute(Attribute::Bold),
-            Cell::new("SSH :22").add_attribute(Attribute::Bold),
-            Cell::new("SSH Alias").add_attribute(Attribute::Bold),
-        ]);
+    table.load_preset(UTF8_FULL_CONDENSED).set_header(vec![
+        Cell::new("Hostname").add_attribute(Attribute::Bold),
+        Cell::new("Virtual IP").add_attribute(Attribute::Bold),
+        Cell::new("Link").add_attribute(Attribute::Bold),
+        Cell::new("RTT (ms)").add_attribute(Attribute::Bold),
+        Cell::new("Loss").add_attribute(Attribute::Bold),
+        Cell::new("RustDesk :21118").add_attribute(Attribute::Bold),
+        Cell::new("SSH :22").add_attribute(Attribute::Bold),
+        Cell::new("SSH Alias").add_attribute(Attribute::Bold),
+    ]);
 
     for r in &rows {
         let link_cell = if r.is_local {

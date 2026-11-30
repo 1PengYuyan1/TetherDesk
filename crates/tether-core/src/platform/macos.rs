@@ -134,6 +134,7 @@ impl PlatformAdapter for MacOsPlatform {
         service_name: &str,
         easytier_bin: &str,
         config_path: &str,
+        rpc_portal: &str,
         log_dir: &str,
     ) -> String {
         format!(
@@ -148,6 +149,8 @@ impl PlatformAdapter for MacOsPlatform {
         <string>{easytier_bin}</string>
         <string>-c</string>
         <string>{config_path}</string>
+        <string>--rpc-portal</string>
+        <string>{rpc_portal}</string>
     </array>
     <key>RunAtLoad</key>
     <true/>

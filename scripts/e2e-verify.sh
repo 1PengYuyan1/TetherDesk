@@ -54,11 +54,15 @@ ssh "$REMOTE_HOST" "TETHERDESK_HOME='$REMOTE_HOME' $REMOTE_BIN join '$TOKEN' --n
 
 echo "Waiting for P2P mesh discovery between MacBook and $REMOTE_HOST..."
 FOUND_PEER=0
+GOT_P2P=0
 for i in $(seq 1 15); do
     LIST_JSON="$(TETHERDESK_HOME="$LOCAL_HOME" "$LOCAL_BIN" list --no-sync-ssh --json || true)"
     if printf '%s' "$LIST_JSON" | grep -q "ubuntu-pc"; then
         FOUND_PEER=1
-        break
+        if printf '%s' "$LIST_JSON" | grep -q '"P2P'; then
+            GOT_P2P=1
+            break
+        fi
     fi
     sleep 2
 done
@@ -68,9 +72,19 @@ if [ "$FOUND_PEER" -ne 1 ]; then
     TETHERDESK_HOME="$LOCAL_HOME" "$LOCAL_BIN" list --no-sync-ssh || true
     exit 1
 fi
+echo "✓ Discovered ubuntu-pc in isolated mesh (P2P upgraded=$GOT_P2P)"
 
-echo "MacBook mesh view:"
-TETHERDESK_HOME="$LOCAL_HOME" "$LOCAL_BIN" list --no-sync-ssh
+echo "MacBook mesh view (including lossless ~/.ssh/config managed block sync):"
+SSH_CFG_BEFORE="$(cat ~/.ssh/config)"
+TETHERDESK_HOME="$LOCAL_HOME" "$LOCAL_BIN" list
+grep -q "^Host ubuntu-pc" ~/.ssh/config
+grep -q "# BEGIN TETHERDESK MANAGED" ~/.ssh/config
+grep -q "Host tether-ubuntu-pc" ~/.ssh/config
+echo "✓ Verified ~/.ssh/config preserved user hosts & synced managed block."
+# Restore ~/.ssh/config to pre-E2E state after verifying lossless sync so ephemeral E2E IP doesn't linger
+printf '%s\n' "$SSH_CFG_BEFORE" > ~/.ssh/config
+chmod 600 ~/.ssh/config
+
 echo "$REMOTE_HOST mesh view:"
 ssh "$REMOTE_HOST" "TETHERDESK_HOME='$REMOTE_HOME' $REMOTE_BIN list --no-sync-ssh"
 
@@ -95,35 +109,47 @@ done
 
 ASSIST_TOKEN="$(python3 -c "import json; print(json.load(open('$ASSIST_OUT'))['token'])")"
 LOCAL_FWD="$(python3 -c "import json; print(json.load(open('$ASSIST_OUT'))['local_forward'])")"
-echo "Assist host listening on $LOCAL_FWD"
+ASSIST_RPC="$(python3 -c "import json; print(json.load(open('$ASSIST_OUT'))['rpc_portal'])")"
+echo "Assist host listening on $LOCAL_FWD (RPC $ASSIST_RPC)"
 
 ssh "$REMOTE_HOST" "TETHERDESK_HOME='$REMOTE_HOME' $REMOTE_BIN assist join '$ASSIST_TOKEN' --timeout 12" &
 TARGET_SSH_PID=$!
 
-# Verify TCP forwarding reaches remote RustDesk 21118 through zero-TUN tunnel
-FWD_OK=0
+# Verify assist tunnel peer discovery (10.127.250.2) AND local TCP forward reachability
+ASSIST_PEER_OK=0
 for i in $(seq 1 12); do
-    if python3 -c "import socket; s=socket.create_connection(('127.0.0.1', int('${LOCAL_FWD##*:}')), timeout=1.5); s.close()" 2>/dev/null; then
-        FWD_OK=1
+    if easytier-cli -p "$ASSIST_RPC" -o json peer 2>/dev/null | grep -q "10.127.250.2"; then
+        ASSIST_PEER_OK=1
         break
     fi
     sleep 1
 done
-echo "Assist local forward port reachability: $FWD_OK (1=reachable)"
+
+FWD_OK=0
+if python3 -c "import socket; s=socket.create_connection(('127.0.0.1', int('${LOCAL_FWD##*:}')), timeout=2.0); s.close()" 2>/dev/null; then
+    FWD_OK=1
+fi
+echo "Assist remote target peer (10.127.250.2) connected: $ASSIST_PEER_OK | Local forward $LOCAL_FWD reachable: $FWD_OK"
+if [ "$ASSIST_PEER_OK" -ne 1 ] || [ "$FWD_OK" -ne 1 ]; then
+    echo "FAIL: Assist zero-TUN tunnel failed peer or port-forward verification!"
+    wait "$TARGET_SSH_PID" || true
+    wait "$HOST_PID" || true
+    exit 1
+fi
 
 wait "$TARGET_SSH_PID" || true
 wait "$HOST_PID" || true
 
-# Verify zero residual assist processes
-if pgrep -f "tether-assist-" >/dev/null 2>&1; then
-    echo "FAIL: Residual tether-assist process found locally!"
+# Verify zero residual assist easytier-core processes on both machines
+if ps -eo comm,args | awk '$1 ~ /easytier-core$/ && /tether-assist-/ {found=1} END {exit !found}'; then
+    echo "FAIL: Residual tether-assist easytier-core process found locally!"
     exit 1
 fi
-if ssh "$REMOTE_HOST" "pgrep -f 'tether-assist-' >/dev/null 2>&1"; then
-    echo "FAIL: Residual tether-assist process found on $REMOTE_HOST!"
+if ssh "$REMOTE_HOST" 'ps -eo comm,args | awk '\''$1 == "easytier-core" && /tether-assist-/ {found=1} END {exit !found}'\'''; then
+    echo "FAIL: Residual tether-assist easytier-core process found on $REMOTE_HOST!"
     exit 1
 fi
-echo "✓ Ephemeral Assist mode exited cleanly with zero residual processes."
+echo "✓ Ephemeral Assist mode verified end-to-end and exited cleanly with zero residual processes."
 
 echo ""
 echo "=== [6/6] Full-chain Doctor diagnostics on both machines ==="

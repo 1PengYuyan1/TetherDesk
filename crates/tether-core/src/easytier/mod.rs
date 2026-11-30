@@ -289,7 +289,10 @@ pub async fn start_mesh_daemon(cfg: &TetherConfig, no_tun: bool) -> Result<u32> 
         .map_err(|e| TetherError::file_io(&log_path, e))?;
 
     let mut cmd = Command::new(&bins.core);
-    cmd.arg("-c").arg(&et_path);
+    cmd.arg("-c")
+        .arg(&et_path)
+        .arg("--rpc-portal")
+        .arg(cfg.rpc_portal());
     if no_tun {
         cmd.arg("--no-tun");
     }
