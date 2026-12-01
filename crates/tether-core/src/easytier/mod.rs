@@ -397,6 +397,7 @@ pub async fn reload_mesh_daemon_if_running(cfg: &TetherConfig) -> Result<Option<
     }
     let preserve_no_tun = status.no_tun || cfg.network.as_ref().map(|n| n.no_tun).unwrap_or(false);
     let pid = start_mesh_daemon(cfg, preserve_no_tun).await?;
+    let _ = restore_saved_forwards(cfg).await;
     Ok(Some(pid))
 }
 
@@ -1064,6 +1065,154 @@ fn ensure_port_forward_cached(
     });
 
     Ok((bind, local_port))
+}
+
+/// Adds a user-defined TCP loopback port forward (`127.0.0.1:<local_port> -> <remote_ip>:<remote_port>`).
+/// If `preferred_local_port` is `None`, automatically picks a free deterministic local port.
+pub fn add_custom_port_forward(
+    cfg: &TetherConfig,
+    remote_ip: &str,
+    remote_port: u16,
+    preferred_local_port: Option<u16>,
+) -> Result<(String, u16)> {
+    cfg.validate_isolation()?;
+    let target = format!("{remote_ip}:{remote_port}");
+
+    if let Ok(existing) = list_port_forwards(cfg) {
+        if let Some(hit) = existing.into_iter().find(|e| {
+            e.dst_addr == target
+                && e.bind_addr.starts_with("127.0.0.1:")
+                && preferred_local_port
+                    .map(|p| e.bind_addr.ends_with(&format!(":{p}")))
+                    .unwrap_or(true)
+        }) {
+            if let Some(p) = hit
+                .bind_addr
+                .rsplit(':')
+                .next()
+                .and_then(|s| s.parse::<u16>().ok())
+            {
+                return Ok((hit.bind_addr, p));
+            }
+        }
+    }
+
+    let bins =
+        find_binaries(cfg).ok_or_else(|| TetherError::EasyTier("easytier-cli not found".into()))?;
+    let wanted = preferred_local_port.unwrap_or_else(|| preferred_forward_port(remote_ip, remote_port));
+    let local_port = pick_free_local_port(wanted);
+    let bind = format!("127.0.0.1:{local_port}");
+
+    let out = hidden_cmd(&bins.cli)
+        .args([
+            "-p",
+            &cfg.rpc_portal(),
+            "port-forward",
+            "add",
+            "tcp",
+            &bind,
+            &target,
+        ])
+        .output()
+        .map_err(|e| TetherError::EasyTier(format!("failed to add custom port-forward: {e}")))?;
+
+    if !out.status.success() {
+        let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        return Err(TetherError::EasyTier(format!(
+            "easytier-cli port-forward add {bind} -> {target} failed: {stderr}"
+        )));
+    }
+
+    Ok((bind, local_port))
+}
+
+/// Removes an active TCP/UDP port forward rule from the running EasyTier RPC portal.
+pub fn remove_port_forward(
+    cfg: &TetherConfig,
+    proto: &str,
+    bind_addr: &str,
+    dst_addr: Option<&str>,
+) -> Result<()> {
+    cfg.validate_isolation()?;
+    let bins =
+        find_binaries(cfg).ok_or_else(|| TetherError::EasyTier("easytier-cli not found".into()))?;
+    let mut args = vec![
+        "-p".to_string(),
+        cfg.rpc_portal(),
+        "port-forward".to_string(),
+        "remove".to_string(),
+        proto.to_string(),
+        bind_addr.to_string(),
+    ];
+    if let Some(dst) = dst_addr {
+        if !dst.is_empty() {
+            args.push(dst.to_string());
+        }
+    }
+    let out = hidden_cmd(&bins.cli)
+        .args(&args)
+        .output()
+        .map_err(|e| TetherError::EasyTier(format!("failed to remove port-forward: {e}")))?;
+    if !out.status.success() {
+        let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        return Err(TetherError::EasyTier(format!(
+            "easytier-cli port-forward remove {bind_addr} failed: {stderr}"
+        )));
+    }
+    Ok(())
+}
+
+/// Restores all persisted `custom_forwards` rules on the running EasyTier instance.
+pub async fn restore_saved_forwards(cfg: &TetherConfig) -> usize {
+    let rules = cfg
+        .network
+        .as_ref()
+        .map(|n| n.custom_forwards.clone())
+        .unwrap_or_default();
+    if rules.is_empty() {
+        return 0;
+    }
+    let cfg_owned = cfg.clone();
+    tokio::task::spawn_blocking(move || {
+        let mut restored = 0usize;
+        for r in rules {
+            if add_custom_port_forward(&cfg_owned, &r.remote_ip, r.remote_port, Some(r.local_port))
+                .is_ok()
+            {
+                restored += 1;
+            }
+        }
+        restored
+    })
+    .await
+    .unwrap_or(0)
+}
+
+/// Reads the trailing `max_lines` of `~/.tetherdesk/logs/easytier.log`.
+pub fn read_kernel_log_tail(cfg: &TetherConfig, max_lines: usize) -> String {
+    let log_path = cfg.log_dir().join("easytier.log");
+    read_log_tail(&log_path, max_lines.clamp(10, 500))
+}
+
+/// Downloads the latest official EasyTier release into `~/.tetherdesk/bin/` (with SHA256 check)
+/// and reloads the isolated mesh daemon if it is currently running.
+pub async fn upgrade_official_binaries(cfg: &TetherConfig) -> Result<(EasyTierBinaries, Option<u32>)> {
+    cfg.validate_isolation()?;
+    let was_running = query_node_status_async(cfg).await;
+    if was_running.running {
+        let _ = stop_mesh_daemon(cfg);
+    }
+    let bins = download_official_binaries(&cfg.bin_dir()).await?;
+    let reloaded_pid = if was_running.running {
+        let preserve_no_tun =
+            was_running.no_tun || cfg.network.as_ref().map(|n| n.no_tun).unwrap_or(false);
+        let pid = start_mesh_daemon(cfg, preserve_no_tun).await?;
+        let _ = restore_saved_forwards(cfg).await;
+        Some(pid)
+    } else {
+        None
+    };
+    Ok((bins, reloaded_pid))
 }
 
 /// Configuration for an ephemeral zero-TUN (`--no-tun` + `--port-forward`) Assist tunnel.

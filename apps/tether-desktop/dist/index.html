@@ -189,6 +189,9 @@
           <span class="spec-item"><span class="spec-dot"></span><span data-i18n="spec.direct">RustDesk + SSH 直连</span></span>
         </div>
 
+        <!-- Saved Multi-Network Profiles Strip -->
+        <div id="profiles-bar" class="profiles-bar hidden"></div>
+
         <!-- 2-card Apple glass onboarding -->
         <div id="mesh-onboarding" class="two-col">
           <div class="card action-card">
@@ -213,6 +216,14 @@
                 <label>
                   <span data-i18n="mesh.optIp">固定 IP（可选）</span>
                   <input id="init-ip" type="text" data-i18n-placeholder="common.auto" placeholder="自动" />
+                </label>
+                <label>
+                  <span data-i18n="mesh.optCustomPeer">私人节点 URI（可选）</span>
+                  <input id="init-custom-peer" type="text" placeholder="tcp://your-vps:11010" />
+                </label>
+                <label class="checkbox">
+                  <input type="checkbox" id="init-private-only" />
+                  <span data-i18n="mesh.optPrivateOnly">纯私网模式（禁用公共节点）</span>
                 </label>
                 <label class="checkbox">
                   <input type="checkbox" id="init-pin" />
@@ -266,10 +277,16 @@
             <button class="btn ghost small-btn" id="btn-close-invite" data-i18n="common.close">关闭</button>
           </div>
           <div id="invite-pin-line" class="pin-banner hidden"></div>
-          <pre id="invite-code-text" class="code-block"></pre>
-          <div class="actions">
-            <button class="btn primary" id="btn-copy-invite-token" data-i18n="mesh.copyToken">复制邀请码</button>
-            <button class="btn secondary" id="btn-copy-invite-cmd" data-i18n="mesh.copyCmd">复制终端命令</button>
+          <div class="invite-body-split">
+            <div style="flex: 1; min-width: 0;">
+              <pre id="invite-code-text" class="code-block"></pre>
+              <div class="actions" style="margin-top: 10px;">
+                <button class="btn primary" id="btn-copy-invite-token" data-i18n="mesh.copyToken">复制邀请码</button>
+                <button class="btn secondary" id="btn-copy-invite-cmd" data-i18n="mesh.copyCmd">复制终端命令</button>
+                <button class="btn secondary" id="btn-toggle-invite-qr" data-i18n="common.qrCode">二维码</button>
+              </div>
+            </div>
+            <div id="invite-qr-wrap" class="qr-box hidden"></div>
           </div>
         </div>
 
@@ -281,6 +298,30 @@
           </div>
           <div id="devices-cards" class="device-grid"></div>
 
+          <!-- Dev Tunnels: Zero-Privilege Custom Port Forwarding -->
+          <div id="dev-tunnels-card" class="card" style="margin-top: 16px;">
+            <div class="card-header">
+              <div>
+                <h3 data-i18n="tunnels.title">端口转发（Dev Tunnels）</h3>
+                <p class="muted small" data-i18n="tunnels.sub">免提权将远端 Jupyter / Web / Ollama / 数据库端口映射到本地 127.0.0.1</p>
+              </div>
+            </div>
+            <div class="tunnel-form">
+              <select id="tunnel-device-select" class="input-select"></select>
+              <input id="tunnel-remote-port" type="number" min="1" max="65535" data-i18n-placeholder="tunnels.remotePortPh" placeholder="远端端口 (如 8888)" />
+              <input id="tunnel-local-port" type="number" min="1" max="65535" data-i18n-placeholder="tunnels.localPortPh" placeholder="本地端口 (自动)" />
+              <input id="tunnel-label" type="text" data-i18n-placeholder="tunnels.labelPh" placeholder="标签 (如 Jupyter)" />
+              <button class="btn primary small-btn" id="btn-add-tunnel" data-i18n="tunnels.addBtn">+ 添加映射</button>
+            </div>
+            <div class="tunnel-presets">
+              <span class="muted small" data-i18n="tunnels.presets">快捷预设：</span>
+              <button type="button" class="preset-chip" data-rport="8888" data-label="Jupyter">Jupyter :8888</button>
+              <button type="button" class="preset-chip" data-rport="3000" data-label="Web App">Web :3000</button>
+              <button type="button" class="preset-chip" data-rport="11434" data-label="Ollama">Ollama :11434</button>
+              <button type="button" class="preset-chip" data-rport="5432" data-label="Postgres">Postgres :5432</button>
+            </div>
+            <div id="tunnels-list" class="tunnels-list"></div>
+          </div>
         </div>
       </section>
 
@@ -378,6 +419,21 @@
           </div>
         </details>
 
+        <!-- Embedded EasyTier Kernel Engine & Live Logs -->
+        <div class="card" id="kernel-panel-card">
+          <div class="card-header">
+            <div>
+              <h3 data-i18n="kernel.title">内核引擎与实时日志</h3>
+              <p class="muted small mono" id="kernel-meta-line">EasyTier · --</p>
+            </div>
+            <div class="actions">
+              <button class="btn secondary small-btn" id="btn-refresh-logs" data-i18n="kernel.refreshLogs">刷新日志</button>
+              <button class="btn primary small-btn" id="btn-upgrade-kernel" data-i18n="kernel.upgradeBtn">更新 EasyTier 内核</button>
+            </div>
+          </div>
+          <div class="kernel-flags-row" id="kernel-flags-row"></div>
+          <pre id="kernel-log-pre" class="code-block log-console" data-i18n="kernel.emptyLogs">点击「刷新日志」查看 EasyTier 内核输出</pre>
+        </div>
       </section>
 
       <!-- VIEW 4: PEERS -->
@@ -393,6 +449,21 @@
           </div>
         </header>
 
+        <!-- Custom Private Relay / Private-Only Mode -->
+        <div class="card" id="private-peers-card">
+          <div class="card-header">
+            <div>
+              <h3 data-i18n="peers.privateTitle">自建私人节点 & 纯私网模式</h3>
+              <p class="muted small" data-i18n="peers.privateDesc">可添加自有 VPS EasyTier 节点（每行一条 URI），开启纯私网后不再连接公共节点</p>
+            </div>
+            <button class="btn primary small-btn" id="btn-save-private-peers" data-i18n="peers.savePrivateBtn">保存并重载</button>
+          </div>
+          <textarea id="custom-peers-input" rows="2" placeholder="tcp://your-vps.example.com:11010&#10;udp://your-vps.example.com:11010"></textarea>
+          <label class="checkbox">
+            <input type="checkbox" id="toggle-private-only" />
+            <span data-i18n="peers.privateOnlyLabel">纯私网模式（仅使用上方自定义节点，彻底禁用公共社区节点）</span>
+          </label>
+        </div>
 
         <div id="peers-summary" class="card hidden"></div>
 

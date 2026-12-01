@@ -11,12 +11,13 @@ use dialoguer::{Confirm, Password};
 use owo_colors::OwoColorize;
 
 use tether_core::config::{
-    first_host_ip, generate_network_credentials, pick_free_subnet, NetworkConfig, TetherConfig,
-    ASSIST_TARGET_IP, DEFAULT_ASSIST_LOCAL_FORWARD_PORT, DEFAULT_ASSIST_RPC_PORT,
+    first_host_ip, generate_network_credentials, pick_free_subnet, NetworkConfig, SavedForwardRule,
+    TetherConfig, ASSIST_TARGET_IP, DEFAULT_ASSIST_LOCAL_FORWARD_PORT, DEFAULT_ASSIST_RPC_PORT,
     DEFAULT_ASSIST_SUBNET,
 };
 use tether_core::doctor::{self, CheckSeverity, FixAction};
 use tether_core::easytier::{self, AssistSessionGuard, AssistTunnelSpec};
+use tether_core::ide::{self, IdeKind};
 use tether_core::pack::{self, PackFormat, ScriptOs};
 use tether_core::peers;
 use tether_core::platform::{current_platform, occupied_ipv4_subnets, OsKind};
@@ -53,6 +54,12 @@ enum Commands {
     Doctor(DoctorArgs),
     /// Manage and refresh public bootstrap/rendezvous peers
     Peers(PeersArgs),
+    /// Manage zero-privilege TCP port forwards (Dev Tunnels) to remote mesh devices
+    Forward(ForwardArgs),
+    /// Manage and switch between multiple saved mesh network profiles
+    Profile(ProfileArgs),
+    /// Show recent isolated EasyTier kernel logs
+    Logs(LogsArgs),
     /// Stop the isolated TetherDesk daemon (never touches system production EasyTier)
     Stop,
 }
@@ -71,9 +78,15 @@ struct InitArgs {
     /// Encrypt the pairing token with a random 6-digit PIN (Argon2id + ChaCha20-Poly1305)
     #[arg(long)]
     pin: bool,
-    /// Extra bootstrap peer URI(s) to probe and consider
+    /// Extra bootstrap/private peer URI(s) to probe and include (e.g. `tcp://my-vps:11010`)
     #[arg(long = "peer")]
     extra_peers: Vec<String>,
+    /// Private-only mode: use ONLY `--peer` private nodes and disable all public community relays
+    #[arg(long)]
+    private_only: bool,
+    /// Print a scannable terminal QR code for the pairing token
+    #[arg(long)]
+    qr: bool,
     /// Run in foreground/user background process without installing system service
     #[arg(long)]
     no_service: bool,
@@ -139,6 +152,9 @@ struct PackArgs {
     /// Protect exported token with a 6-digit PIN
     #[arg(long)]
     pin: bool,
+    /// Also print a scannable terminal QR code for the pairing token
+    #[arg(long)]
+    qr: bool,
 }
 
 #[derive(Args)]
@@ -209,9 +225,74 @@ struct OpenArgs {
     /// Open SSH terminal instead of RustDesk GUI
     #[arg(long)]
     ssh: bool,
+    /// Open Remote-SSH directly in an IDE (`vscode`, `cursor`, or `antigravity`)
+    #[arg(long)]
+    ide: Option<String>,
+    /// Remote workspace directory to open when using `--ide`
+    #[arg(long)]
+    dir: Option<String>,
     /// Optional SSH username override
     #[arg(long, short)]
     user: Option<String>,
+}
+
+#[derive(Args)]
+struct ForwardArgs {
+    #[command(subcommand)]
+    action: ForwardAction,
+}
+
+#[derive(Subcommand)]
+enum ForwardAction {
+    /// List active EasyTier loopback forwards and saved Dev Tunnel rules
+    List,
+    /// Forward a remote device's TCP port to local `127.0.0.1`
+    Add {
+        /// Target mesh hostname, SSH alias, or virtual IPv4
+        host: String,
+        /// Remote TCP port (e.g. 8888 for Jupyter, 3000 for Web, 11434 for Ollama)
+        remote_port: u16,
+        /// Preferred local loopback port (defaults to an auto-chosen free port)
+        #[arg(long)]
+        local: Option<u16>,
+        /// Optional human-friendly label (e.g. "Jupyter", "Web")
+        #[arg(long)]
+        label: Option<String>,
+    },
+    /// Remove an active loopback port forward (e.g. `127.0.0.1:8888`)
+    Remove {
+        /// Local bind address (`127.0.0.1:<port>`) or bare local port number
+        bind: String,
+    },
+}
+
+#[derive(Args)]
+struct ProfileArgs {
+    #[command(subcommand)]
+    action: ProfileAction,
+}
+
+#[derive(Subcommand)]
+enum ProfileAction {
+    /// List all saved TetherDesk network profiles
+    List,
+    /// Switch active network profile and reload isolated daemon
+    Use {
+        /// Profile network_name or display_name
+        name: String,
+    },
+    /// Delete a saved network profile
+    Delete {
+        /// Profile network_name
+        name: String,
+    },
+}
+
+#[derive(Args)]
+struct LogsArgs {
+    /// Number of trailing log lines to display
+    #[arg(long, short = 'n', default_value_t = 80)]
+    lines: usize,
 }
 
 #[derive(Args)]
@@ -266,6 +347,9 @@ async fn main() -> Result<()> {
         Commands::Open(args) => cmd_open(args).await,
         Commands::Doctor(args) => cmd_doctor(args).await,
         Commands::Peers(args) => cmd_peers(args).await,
+        Commands::Forward(args) => cmd_forward(args).await,
+        Commands::Profile(args) => cmd_profile(args).await,
+        Commands::Logs(args) => cmd_logs(args),
         Commands::Stop => cmd_stop(),
     }
 }
@@ -290,27 +374,41 @@ async fn cmd_init(args: InitArgs) -> Result<()> {
         None => first_host_ip(&subnet)?.to_string(),
     };
 
-    if !args.json {
-        println!(
-            "{} Probing public EasyTier rendezvous nodes (bypassing Fake-IP)...",
-            "==>".cyan().bold()
-        );
-    }
-    let selection = peers::discover_and_select_peers(&network_name, &args.extra_peers).await?;
+    let (public_peers, custom_peers) = if args.private_only {
+        if args.extra_peers.is_empty() {
+            bail!("--private-only requires at least one private node via `--peer tcp://host:11010`");
+        }
+        (Vec::new(), args.extra_peers.clone())
+    } else {
+        if !args.json {
+            println!(
+                "{} Probing public EasyTier rendezvous nodes (bypassing Fake-IP)...",
+                "==>".cyan().bold()
+            );
+        }
+        let selection = peers::discover_and_select_peers(&network_name, &args.extra_peers).await?;
+        (selection.combined, args.extra_peers.clone())
+    };
 
-    cfg.network = Some(NetworkConfig {
+    let net_cfg = NetworkConfig {
         network_name: network_name.clone(),
         network_secret: network_secret.clone(),
         subnet: subnet.clone(),
         dhcp: false,
         fixed_ip: Some(seed_ip.clone()),
-        peers: selection.combined.clone(),
+        peers: public_peers,
         display_name: args.name.clone(),
         created_at: Utc::now(),
         latency_first: true,
         enable_kcp_proxy: true,
         no_tun: args.no_tun,
-    });
+        custom_peers,
+        private_only: args.private_only,
+        custom_forwards: Vec::new(),
+    };
+    let effective_peers = net_cfg.effective_peers();
+    cfg.network = Some(net_cfg);
+    cfg.upsert_active_profile();
     cfg.validate_isolation()?;
     cfg.save()?;
 
@@ -343,7 +441,7 @@ async fn cmd_init(args: InitArgs) -> Result<()> {
         network_name: network_name.clone(),
         network_secret,
         subnet: subnet.clone(),
-        peers: selection.combined.clone(),
+        peers: effective_peers.clone(),
         display_name: args.name,
         ssh_pubkey,
         assist_target_ip: None,
@@ -361,7 +459,8 @@ async fn cmd_init(args: InitArgs) -> Result<()> {
             "seed_ip": seed_ip,
             "rpc_portal": cfg.rpc_portal(),
             "pid": pid,
-            "peers": selection.combined,
+            "peers": effective_peers,
+            "private_only": args.private_only,
             "token": token_str,
             "pin": pin,
             "join_command": join_cmd,
@@ -383,7 +482,7 @@ async fn cmd_init(args: InitArgs) -> Result<()> {
         cfg.rpc_portal(),
         pid
     );
-    println!("  Peers:       {}", selection.combined.join(", "));
+    println!("  Peers:       {}", effective_peers.join(", "));
     if let Some(note) = rd_note {
         println!("  RustDesk:    {note}");
     }
@@ -394,6 +493,11 @@ async fn cmd_init(args: InitArgs) -> Result<()> {
     println!("  {}", token_str.cyan());
     println!("\n{}", "One-line Join Command:".bold());
     println!("  {join_cmd}");
+    if args.qr {
+        if let Ok(qr) = token::render_qr_unicode(&token_str) {
+            println!("\n{}\n{qr}", "Pairing QR Code:".bold());
+        }
+    }
 
     if !args.no_service {
         println!(
@@ -469,7 +573,11 @@ async fn cmd_join(args: JoinArgs) -> Result<()> {
         latency_first: true,
         enable_kcp_proxy: true,
         no_tun: args.no_tun,
+        custom_peers: Vec::new(),
+        private_only: false,
+        custom_forwards: Vec::new(),
     });
+    cfg.upsert_active_profile();
     cfg.validate_isolation()?;
     cfg.save()?;
 
@@ -584,7 +692,7 @@ async fn cmd_pack(args: PackArgs) -> Result<()> {
         network_name: net.network_name.clone(),
         network_secret: net.network_secret.clone(),
         subnet: net.subnet.clone(),
-        peers: net.peers.clone(),
+        peers: net.effective_peers(),
         display_name: net.display_name.clone(),
         ssh_pubkey,
         assist_target_ip: None,
@@ -633,6 +741,12 @@ async fn cmd_pack(args: PackArgs) -> Result<()> {
         println!("{} Exported to {}", "✓".green().bold(), out_path.display());
     } else {
         println!("{content}");
+    }
+
+    if args.qr {
+        if let Ok(qr) = token::render_qr_unicode(&token_str) {
+            println!("\n{}\n{qr}", "Pairing QR Code:".bold());
+        }
     }
 
     Ok(())
@@ -866,7 +980,7 @@ async fn cmd_list(args: ListArgs) -> Result<()> {
             .map(|r| SshHostEntry {
                 alias: r.ssh_alias.clone(),
                 hostname_ip: r.ssh_host.clone(),
-                user: None,
+                user: cfg.device_pref(&r.hostname).and_then(|p| p.ssh_user.clone()),
                 port: r.ssh_port,
             })
             .collect();
@@ -944,32 +1058,76 @@ async fn cmd_list(args: ListArgs) -> Result<()> {
 
 async fn cmd_open(args: OpenArgs) -> Result<()> {
     let cfg = TetherConfig::load_or_default()?;
-    let node_status = easytier::query_node_status(&cfg);
+    let node_status = easytier::query_node_status_async(&cfg).await;
 
     // Allow direct `127.0.0.1:<port>` (Assist mode) without requiring active mesh lookup
-    let (resolved_ip, direct_override) = if args.host.starts_with("127.0.0.1:")
-        || args.host.contains(':')
-    {
-        (args.host.clone(), true)
-    } else if args.host.parse::<Ipv4Addr>().is_ok() {
-        (args.host.clone(), false)
-    } else {
-        let peers_list = easytier::query_peers(&cfg)?;
-        let query = args.host.to_lowercase();
-        let matched = peers_list.into_iter().find(|p| {
-            !p.is_public_server
-                && (p.hostname.to_lowercase() == query
-                    || ssh::alias_for_host(&p.hostname) == query
-                    || p.ipv4 == args.host)
-        });
-        match matched {
-            Some(p) if !p.ipv4.is_empty() => (p.ipv4, false),
-            _ => bail!(
-                "Device `{}` not found in active TetherDesk mesh. Run `tether list` to see online devices.",
-                args.host
-            ),
+    let (resolved_ip, matched_hostname, direct_override) =
+        if args.host.starts_with("127.0.0.1:") || args.host.contains(':') {
+            (args.host.clone(), None, true)
+        } else if args.host.parse::<Ipv4Addr>().is_ok() {
+            (args.host.clone(), None, false)
+        } else {
+            let peers_list = easytier::query_peers_async(&cfg).await?;
+            let query = args.host.to_lowercase();
+            let matched = peers_list.into_iter().find(|p| {
+                !p.is_public_server
+                    && (p.hostname.to_lowercase() == query
+                        || ssh::alias_for_host(&p.hostname) == query
+                        || p.ipv4 == args.host)
+            });
+            match matched {
+                Some(p) if !p.ipv4.is_empty() => (p.ipv4, Some(p.hostname), false),
+                _ => bail!(
+                    "Device `{}` not found in active TetherDesk mesh. Run `tether list` to see online devices.",
+                    args.host
+                ),
+            }
+        };
+
+    if let Some(ide_raw) = &args.ide {
+        let kind = IdeKind::parse_str(ide_raw).ok_or_else(|| {
+            anyhow::anyhow!(
+                "Unsupported IDE `{ide_raw}`. Supported values: vscode, cursor, antigravity"
+            )
+        })?;
+        // Ensure ~/.ssh/config is synced so Remote-SSH resolves alias + loopback port + saved User
+        let devices =
+            easytier::inspect_mesh_devices(&cfg, &node_status, Duration::from_millis(650))
+                .await
+                .unwrap_or_default();
+        if !devices.is_empty() {
+            let entries: Vec<SshHostEntry> = devices
+                .iter()
+                .filter(|d| !d.is_local && !d.ipv4.is_empty())
+                .map(|d| SshHostEntry {
+                    alias: d.ssh_alias.clone(),
+                    hostname_ip: d.ssh_host.clone(),
+                    user: cfg.device_pref(&d.hostname).and_then(|p| p.ssh_user.clone()),
+                    port: d.ssh_port,
+                })
+                .collect();
+            if let Ok(path) = ssh::default_ssh_config_path() {
+                let _ = ssh::sync_ssh_config(&path, &entries);
+            }
         }
-    };
+        let base_alias = matched_hostname
+            .as_deref()
+            .map(ssh::alias_for_host)
+            .unwrap_or_else(|| args.host.clone());
+        let target_alias = match &args.user {
+            Some(u) => format!("{u}@{base_alias}"),
+            None => base_alias,
+        };
+        let remote_dir = args.dir.clone().or_else(|| {
+            matched_hostname
+                .as_deref()
+                .and_then(|h| cfg.device_pref(h))
+                .and_then(|p| p.remote_dir.clone())
+        });
+        let msg = ide::launch_ide_remote_ssh(kind, &target_alias, remote_dir.as_deref())?;
+        println!("{} {msg}", "==>".cyan().bold());
+        return Ok(());
+    }
 
     if args.ssh {
         let (ssh_host, ssh_port) = if !direct_override && node_status.running && node_status.no_tun
@@ -985,7 +1143,13 @@ async fn cmd_open(args: OpenArgs) -> Result<()> {
         } else {
             (resolved_ip.clone(), None)
         };
-        let dest = match &args.user {
+        let effective_user = args.user.clone().or_else(|| {
+            matched_hostname
+                .as_deref()
+                .and_then(|h| cfg.device_pref(h))
+                .and_then(|p| p.ssh_user.clone())
+        });
+        let dest = match &effective_user {
             Some(u) => format!("{u}@{ssh_host}"),
             None => ssh_host,
         };
@@ -1240,6 +1404,200 @@ fn cmd_stop() -> Result<()> {
         );
     } else {
         println!("No managed TetherDesk daemon was running.");
+    }
+    Ok(())
+}
+
+async fn cmd_forward(args: ForwardArgs) -> Result<()> {
+    let mut cfg = TetherConfig::load_or_default()?;
+    match args.action {
+        ForwardAction::List => {
+            let live = easytier::list_port_forwards_async(&cfg)
+                .await
+                .unwrap_or_default();
+            let saved = cfg
+                .network
+                .as_ref()
+                .map(|n| n.custom_forwards.clone())
+                .unwrap_or_default();
+            if live.is_empty() && saved.is_empty() {
+                println!("No active or saved port forwards.");
+                return Ok(());
+            }
+            let mut table = Table::new();
+            table
+                .load_preset(UTF8_FULL_CONDENSED)
+                .set_header(vec!["Proto", "Local Bind", "Remote Target", "Label"]);
+            for f in &live {
+                let label = saved
+                    .iter()
+                    .find(|s| format!("{}:{}", s.remote_ip, s.remote_port) == f.dst_addr)
+                    .map(|s| s.label.as_str())
+                    .unwrap_or("-");
+                table.add_row(vec![
+                    Cell::new(&f.proto),
+                    Cell::new(&f.bind_addr).fg(Color::Green),
+                    Cell::new(&f.dst_addr),
+                    Cell::new(label),
+                ]);
+            }
+            println!("{table}");
+            Ok(())
+        }
+        ForwardAction::Add {
+            host,
+            remote_port,
+            local,
+            label,
+        } => {
+            let (remote_ip, remote_host) = if host.parse::<Ipv4Addr>().is_ok() {
+                (host.clone(), host.clone())
+            } else {
+                let peers_list = easytier::query_peers_async(&cfg).await?;
+                let q = host.to_lowercase();
+                let found = peers_list.into_iter().find(|p| {
+                    !p.is_public_server
+                        && (p.hostname.to_lowercase() == q
+                            || ssh::alias_for_host(&p.hostname) == q
+                            || p.ipv4 == host)
+                });
+                match found {
+                    Some(p) if !p.ipv4.is_empty() => (p.ipv4, p.hostname),
+                    _ => bail!("Device `{host}` not found in active mesh."),
+                }
+            };
+            let (bind, local_port) =
+                easytier::add_custom_port_forward(&cfg, &remote_ip, remote_port, local)?;
+            let rule_label = label.unwrap_or_else(|| format!("{remote_host}:{remote_port}"));
+            if let Some(net) = cfg.network.as_mut() {
+                net.custom_forwards.retain(|r| {
+                    !(r.remote_ip == remote_ip && r.remote_port == remote_port)
+                        && r.local_port != local_port
+                });
+                net.custom_forwards.push(SavedForwardRule {
+                    label: rule_label.clone(),
+                    remote_host: remote_host.clone(),
+                    remote_ip: remote_ip.clone(),
+                    remote_port,
+                    local_port,
+                });
+                cfg.upsert_active_profile();
+                cfg.save()?;
+            }
+            println!(
+                "{} Dev Tunnel active: {} -> {}:{} ({})",
+                "✓".green().bold(),
+                bind.cyan().bold(),
+                remote_ip,
+                remote_port,
+                rule_label
+            );
+            Ok(())
+        }
+        ForwardAction::Remove { bind } => {
+            let bind_addr = if bind.contains(':') {
+                bind.clone()
+            } else {
+                format!("127.0.0.1:{bind}")
+            };
+            let _ = easytier::remove_port_forward(&cfg, "tcp", &bind_addr, None);
+            if let Some(port) = bind_addr
+                .rsplit(':')
+                .next()
+                .and_then(|s| s.parse::<u16>().ok())
+            {
+                if let Some(net) = cfg.network.as_mut() {
+                    net.custom_forwards.retain(|r| r.local_port != port);
+                    cfg.upsert_active_profile();
+                    cfg.save()?;
+                }
+            }
+            println!("{} Removed port forward {}", "✓".green().bold(), bind_addr);
+            Ok(())
+        }
+    }
+}
+
+async fn cmd_profile(args: ProfileArgs) -> Result<()> {
+    let mut cfg = TetherConfig::load_or_default()?;
+    match args.action {
+        ProfileAction::List => {
+            let active_name = cfg.network.as_ref().map(|n| n.network_name.clone());
+            let profiles = cfg.all_profiles();
+            if profiles.is_empty() {
+                println!("No saved network profiles yet. Run `tether init` or `tether join`.");
+                return Ok(());
+            }
+            let mut table = Table::new();
+            table.load_preset(UTF8_FULL_CONDENSED).set_header(vec![
+                "Active",
+                "Network Name",
+                "Label",
+                "Subnet",
+                "Mode",
+                "Peers",
+            ]);
+            for p in profiles {
+                let is_active = active_name.as_deref() == Some(p.network_name.as_str());
+                let mode = if p.private_only {
+                    "Private-Only"
+                } else if p.no_tun {
+                    "No-TUN"
+                } else {
+                    "TUN"
+                };
+                table.add_row(vec![
+                    if is_active {
+                        Cell::new("● Active").fg(Color::Green)
+                    } else {
+                        Cell::new(" ")
+                    },
+                    Cell::new(&p.network_name),
+                    Cell::new(p.display_name.as_deref().unwrap_or("-")),
+                    Cell::new(&p.subnet),
+                    Cell::new(mode),
+                    Cell::new(p.effective_peers().len().to_string()),
+                ]);
+            }
+            println!("{table}");
+            Ok(())
+        }
+        ProfileAction::Use { name } => {
+            let target = cfg.switch_profile(&name)?;
+            cfg.save()?;
+            let pid = easytier::start_mesh_daemon(&cfg, target.no_tun).await?;
+            let _ = easytier::restore_saved_forwards(&cfg).await;
+            println!(
+                "{} Switched to profile `{}` (subnet {}, PID {})",
+                "✓".green().bold(),
+                target.network_name,
+                target.subnet,
+                pid
+            );
+            Ok(())
+        }
+        ProfileAction::Delete { name } => {
+            if cfg.delete_profile(&name) {
+                cfg.save()?;
+                println!("{} Deleted profile `{name}`.", "✓".green().bold());
+            } else {
+                bail!("Saved profile `{name}` not found.");
+            }
+            Ok(())
+        }
+    }
+}
+
+fn cmd_logs(args: LogsArgs) -> Result<()> {
+    let cfg = TetherConfig::load_or_default()?;
+    let tail = easytier::read_kernel_log_tail(&cfg, args.lines);
+    if tail.is_empty() {
+        println!(
+            "No kernel logs found yet at {}",
+            cfg.log_dir().join("easytier.log").display()
+        );
+    } else {
+        println!("{tail}");
     }
     Ok(())
 }

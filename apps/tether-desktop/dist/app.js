@@ -24,6 +24,7 @@ const I18N = {
     "common.copied": "已复制",
     "common.copyFail": "复制失败",
     "common.pinPlaceholder": "输入 6 位 PIN",
+    "common.qrCode": "二维码",
     "mesh.title": "我的设备",
     "mesh.sub": "多台个人设备端到端加密直连",
     "spec.e2e": "端到端加密",
@@ -41,6 +42,8 @@ const I18N = {
     "mesh.joining": "加入中…",
     "mesh.optName": "网络名称（可选）",
     "mesh.optIp": "固定 IP（可选）",
+    "mesh.optCustomPeer": "私人节点 URI（可选）",
+    "mesh.optPrivateOnly": "纯私网模式（禁用公共节点）",
     "mesh.optPin": "6 位 PIN 加密",
     "mesh.optNoTun": "零代理冲突模式（推荐）",
     "mesh.inviteReady": "邀请码已生成",
@@ -49,6 +52,31 @@ const I18N = {
     "mesh.waitingPeers": "本机已就绪，等待其他设备加入",
     "mesh.openDesktop": "远程桌面",
     "mesh.openSsh": "打开终端",
+    "mesh.devicePrefsBtn": "SSH / 备注",
+    "mesh.prefLabelPh": "设备备注（如：实验室 4090）",
+    "mesh.prefUserPh": "SSH 用户名（如：ubuntu）",
+    "mesh.prefDirPh": "默认远程目录（如：/home/ubuntu/code）",
+    "mesh.prefSave": "保存并同步 SSH",
+    "mesh.profilesLabel": "已保存网络：",
+    "tunnels.title": "端口转发（Dev Tunnels）",
+    "tunnels.sub": "免提权将远端 Jupyter / Web / Ollama / 数据库端口映射到本地 127.0.0.1",
+    "tunnels.remotePortPh": "远端端口 (如 8888)",
+    "tunnels.localPortPh": "本地端口 (自动)",
+    "tunnels.labelPh": "标签 (如 Jupyter)",
+    "tunnels.addBtn": "+ 添加映射",
+    "tunnels.presets": "快捷预设：",
+    "tunnels.empty": "暂无自定义端口转发，可在上方一键添加（重启自动恢复）",
+    "tunnels.openWeb": "浏览器打开",
+    "tunnels.remove": "移除",
+    "kernel.title": "内核引擎与实时日志",
+    "kernel.refreshLogs": "刷新日志",
+    "kernel.upgradeBtn": "更新 EasyTier 内核",
+    "kernel.upgrading": "更新中…",
+    "kernel.emptyLogs": "点击「刷新日志」查看 EasyTier 内核输出",
+    "peers.privateTitle": "自建私人节点 & 纯私网模式",
+    "peers.privateDesc": "可添加自有 VPS EasyTier 节点（每行一条 URI），开启纯私网后不再连接公共节点",
+    "peers.savePrivateBtn": "保存并重载",
+    "peers.privateOnlyLabel": "纯私网模式（仅使用上方自定义节点，彻底禁用公共社区节点）",
     "mesh.rdOk": "远程桌面就绪",
     "mesh.rdOff": "未开 RustDesk",
     "mesh.sshOk": "SSH 就绪",
@@ -164,6 +192,7 @@ const I18N = {
     "common.copied": "Copied",
     "common.copyFail": "Copy failed",
     "common.pinPlaceholder": "6-digit PIN",
+    "common.qrCode": "QR Code",
     "mesh.title": "Devices",
     "mesh.sub": "End-to-end encrypted P2P mesh",
     "spec.e2e": "End-to-End Encrypted",
@@ -181,6 +210,8 @@ const I18N = {
     "mesh.joining": "Joining…",
     "mesh.optName": "Network name (optional)",
     "mesh.optIp": "Fixed IP (optional)",
+    "mesh.optCustomPeer": "Private node URI (optional)",
+    "mesh.optPrivateOnly": "Private-only mode (disable public nodes)",
     "mesh.optPin": "6-digit PIN encryption",
     "mesh.optNoTun": "Zero-proxy-conflict mode (recommended)",
     "mesh.inviteReady": "Invite Code Ready",
@@ -189,6 +220,31 @@ const I18N = {
     "mesh.waitingPeers": "Ready — waiting for other devices to join",
     "mesh.openDesktop": "Remote Desktop",
     "mesh.openSsh": "Terminal SSH",
+    "mesh.devicePrefsBtn": "SSH / Note",
+    "mesh.prefLabelPh": "Device note (e.g. Lab 4090)",
+    "mesh.prefUserPh": "SSH username (e.g. ubuntu)",
+    "mesh.prefDirPh": "Default remote folder (e.g. /home/ubuntu/code)",
+    "mesh.prefSave": "Save & Sync SSH",
+    "mesh.profilesLabel": "Saved Networks:",
+    "tunnels.title": "Port Forwarding (Dev Tunnels)",
+    "tunnels.sub": "Map remote Jupyter / Web / Ollama / DB ports to local 127.0.0.1 without sudo",
+    "tunnels.remotePortPh": "Remote port (e.g. 8888)",
+    "tunnels.localPortPh": "Local port (auto)",
+    "tunnels.labelPh": "Label (e.g. Jupyter)",
+    "tunnels.addBtn": "+ Add Tunnel",
+    "tunnels.presets": "Quick Presets:",
+    "tunnels.empty": "No custom port forwards yet — add one above (auto-restored on reconnect)",
+    "tunnels.openWeb": "Open Web",
+    "tunnels.remove": "Remove",
+    "kernel.title": "Kernel Engine & Live Logs",
+    "kernel.refreshLogs": "Refresh Logs",
+    "kernel.upgradeBtn": "Upgrade EasyTier Core",
+    "kernel.upgrading": "Upgrading…",
+    "kernel.emptyLogs": "Click Refresh Logs to inspect live EasyTier output",
+    "peers.privateTitle": "Custom Private Nodes & Private-Only Mode",
+    "peers.privateDesc": "Add your own VPS EasyTier node URIs (one per line); Private-Only disables public relays",
+    "peers.savePrivateBtn": "Save & Reload",
+    "peers.privateOnlyLabel": "Private-only mode (use ONLY custom nodes above, disable public community relays)",
     "mesh.rdOk": "RustDesk ready",
     "mesh.rdOff": "RustDesk off",
     "mesh.sshOk": "SSH ready",
@@ -427,6 +483,7 @@ async function copyText(text, label) {
     showToast(t("common.copyFail"), true);
   }
 }
+window.copyText = copyText;
 
 function escapeHtml(s) {
   return String(s ?? "")
@@ -443,6 +500,7 @@ document.querySelectorAll(".nav-btn").forEach((btn) => {
     document.querySelectorAll(".view").forEach((v) => v.classList.remove("active"));
     btn.classList.add("active");
     document.getElementById(`view-${btn.dataset.view}`).classList.add("active");
+    if (btn.dataset.view === "doctor") refreshKernelLogs();
   });
 });
 
@@ -458,12 +516,88 @@ async function refreshOverview(syncSsh = false) {
   }
 }
 
+function renderProfilesBar(profiles) {
+  const bar = document.getElementById("profiles-bar");
+  if (!bar) return;
+  if (!profiles || profiles.length === 0) {
+    bar.classList.add("hidden");
+    return;
+  }
+  bar.classList.remove("hidden");
+  bar.innerHTML =
+    `<span class="muted small">${escapeHtml(t("mesh.profilesLabel"))}</span>` +
+    profiles
+      .map((p) => {
+        const label = p.display_name ? `${p.display_name} (${p.network_name})` : p.network_name;
+        const privTag = p.private_only ? " 🔒" : "";
+        return `<span class="profile-pill ${p.is_active ? "active" : ""}" onclick="switchProfile('${escapeHtml(p.network_name)}')">
+          <span>${escapeHtml(label)}${privTag}</span>
+          <button type="button" class="profile-del" title="Delete" onclick="event.stopPropagation(); deleteProfile('${escapeHtml(p.network_name)}')">×</button>
+        </span>`;
+      })
+      .join("");
+}
+
+function renderTunnelsPanel(data, remotes) {
+  const sel = document.getElementById("tunnel-device-select");
+  const listEl = document.getElementById("tunnels-list");
+  if (!sel || !listEl) return;
+
+  const prevVal = sel.value;
+  if (remotes.length === 0) {
+    sel.innerHTML = `<option value="">--</option>`;
+  } else {
+    sel.innerHTML = remotes
+      .map((d) => `<option value="${escapeHtml(d.ipv4)}|${escapeHtml(d.hostname)}">${escapeHtml(d.hostname)} (${escapeHtml(d.ipv4)})</option>`)
+      .join("");
+    if (prevVal && [...sel.options].some((o) => o.value === prevVal)) {
+      sel.value = prevVal;
+    }
+  }
+
+  const fwds = data.custom_forwards || [];
+  if (fwds.length === 0) {
+    listEl.innerHTML = `<div class="muted small" style="padding: 6px 2px;">${escapeHtml(t("tunnels.empty"))}</div>`;
+    return;
+  }
+
+  listEl.innerHTML = fwds
+    .map(
+      (f) => `<div class="tunnel-row">
+        <div>
+          <span class="badge ${f.active ? "pass" : "warn"}">${escapeHtml(f.label)}</span>
+          <span class="mono small" style="margin-left: 8px;">${escapeHtml(f.local_bind)} → ${escapeHtml(f.remote_host)}:${f.remote_port}</span>
+        </div>
+        <div class="actions">
+          <button class="btn secondary small-btn" onclick="copyText('${escapeHtml(f.local_bind)}')">${t("common.copy")}</button>
+          <button class="btn secondary small-btn" onclick="openLocalTunnelWeb(${f.local_port})">${t("tunnels.openWeb")}</button>
+          <button class="btn ghost small-btn" onclick="removeTunnel('${escapeHtml(f.local_bind)}', ${f.local_port})">${t("tunnels.remove")}</button>
+        </div>
+      </div>`
+    )
+    .join("");
+}
+
+const openPrefDrawers = new Set();
+
 function renderOverview(data) {
   const running = Boolean(data.node && data.node.running);
   document.getElementById("mesh-status-dot").classList.toggle("online", running);
   document.getElementById("sidebar-status-text").textContent = running
     ? t("status.onlineN", { n: data.node.peer_count || 0 })
     : t("status.offline");
+
+  renderProfilesBar(data.profiles || []);
+
+  // Keep Private Peers editor synced when user isn't actively typing in it
+  const customPeersEl = document.getElementById("custom-peers-input");
+  const privToggle = document.getElementById("toggle-private-only");
+  if (customPeersEl && document.activeElement !== customPeersEl) {
+    customPeersEl.value = (data.custom_peers || []).join("\n");
+  }
+  if (privToggle && document.activeElement !== privToggle) {
+    privToggle.checked = Boolean(data.private_only);
+  }
 
   document.getElementById("mesh-onboarding").classList.toggle("hidden", running);
   document.getElementById("mesh-connected-area").classList.toggle("hidden", !running);
@@ -472,27 +606,53 @@ function renderOverview(data) {
   document.getElementById("btn-stop-mesh").classList.toggle("hidden", !running);
 
   if (running) {
+    const modeTag = data.private_only ? "Private-Only" : data.node.no_tun ? "Zero-TUN" : "TUN";
     document.getElementById("connected-net-info").textContent =
-      `${data.network_name || "-"} · ${data.hostname}`;
+      `${data.network_name || "-"} · ${data.hostname} · ${modeTag}`;
 
     const container = document.getElementById("devices-cards");
     const remotes = (data.devices || []).filter((d) => !d.is_local);
+    const prefsMap = data.device_prefs || {};
+    const ides = data.detected_ides || [
+      { kind: "antigravity", name: "Antigravity", available: false },
+      { kind: "cursor", name: "Cursor", available: false },
+      { kind: "vscode", name: "VS Code", available: false },
+    ];
 
     if (remotes.length === 0) {
       container.innerHTML = `<div class="card empty" style="grid-column: 1 / -1;">${escapeHtml(t("mesh.waitingPeers"))}</div>`;
     } else {
       container.innerHTML = remotes
         .map((d) => {
+          const prefKey = (d.hostname || "").toLowerCase();
+          const pref = prefsMap[prefKey] || {};
           const linkBadge = d.is_p2p
             ? `<span class="badge pass">${t("mesh.p2p")} · ${escapeHtml(d.rtt_ms)} ms</span>`
             : `<span class="badge warn">${t("mesh.relay")} · ${escapeHtml(d.rtt_ms)} ms</span>`;
           const rdTarget = d.rustdesk_target || d.ipv4;
           const rdState = d.rustdesk_21118 ? t("mesh.rdOk") : t("mesh.rdOff");
           const sshState = d.ssh_22 ? t("mesh.sshOk") : t("mesh.sshOff");
+          const natNote = d.nat_type && d.nat_type !== "-" ? ` · ${escapeHtml(d.nat_type)}` : "";
+          const titleText = pref.display_label
+            ? `${escapeHtml(pref.display_label)} <span class="muted small mono">(${escapeHtml(d.hostname)})</span>`
+            : escapeHtml(d.hostname);
+          const sshUserNote = pref.ssh_user ? ` · ${escapeHtml(pref.ssh_user)}@${escapeHtml(d.ssh_alias)}` : "";
+          const drawerOpen = openPrefDrawers.has(prefKey);
+          const safeId = prefKey.replace(/[^a-z0-9_-]/g, "_");
+          const ideButtons = ides
+            .map(
+              (ide) =>
+                `<button type="button" class="ide-btn ${ide.available ? "detected" : ""}" onclick="openDeviceIde('${escapeHtml(d.ssh_alias)}', '${escapeHtml(d.hostname)}', '${escapeHtml(ide.kind)}')">${escapeHtml(ide.name)} ↗</button>`
+            )
+            .join("");
+
           return `
             <div class="device-card">
               <div class="device-top">
-                <div class="device-name">${escapeHtml(d.hostname)}</div>
+                <div>
+                  <div class="device-name">${titleText}</div>
+                  <div class="device-sublabel mono">${escapeHtml(d.ipv4)}${natNote}${sshUserNote}</div>
+                </div>
                 ${linkBadge}
               </div>
               <div class="device-meta">
@@ -503,11 +663,25 @@ function renderOverview(data) {
               <div class="device-btns">
                 <button class="btn primary" onclick="openDevice('${escapeHtml(rdTarget)}', false)">${t("mesh.openDesktop")}</button>
                 <button class="btn secondary" onclick="openDevice('${escapeHtml(d.ssh_alias)}', true)">${t("mesh.openSsh")}</button>
+                <button class="btn ghost small-btn" onclick="togglePrefDrawer('${escapeHtml(prefKey)}')">⚙ ${t("mesh.devicePrefsBtn")}</button>
+              </div>
+              <div class="ide-row">${ideButtons}</div>
+              <div class="device-pref-drawer ${drawerOpen ? "" : "hidden"}" id="pref-drawer-${safeId}">
+                <div class="device-pref-grid">
+                  <input id="pref-label-${safeId}" type="text" value="${escapeHtml(pref.display_label || "")}" placeholder="${escapeHtml(t("mesh.prefLabelPh"))}" />
+                  <input id="pref-user-${safeId}" type="text" value="${escapeHtml(pref.ssh_user || "")}" placeholder="${escapeHtml(t("mesh.prefUserPh"))}" />
+                </div>
+                <input id="pref-dir-${safeId}" type="text" value="${escapeHtml(pref.remote_dir || "")}" placeholder="${escapeHtml(t("mesh.prefDirPh"))}" />
+                <div class="actions">
+                  <button class="btn primary small-btn" onclick="saveDevicePrefUi('${escapeHtml(d.hostname)}', '${safeId}')">${t("mesh.prefSave")}</button>
+                </div>
               </div>
             </div>`;
         })
         .join("");
     }
+
+    renderTunnelsPanel(data, remotes);
   }
 
   renderAssistPanel(data.assist);
@@ -517,7 +691,12 @@ function showInviteBanner(token, command, pin) {
   currentInvite = { token, command, pin };
   const banner = document.getElementById("invite-banner");
   const pinEl = document.getElementById("invite-pin-line");
+  const qrWrap = document.getElementById("invite-qr-wrap");
   document.getElementById("invite-code-text").textContent = token;
+  if (qrWrap) {
+    qrWrap.classList.add("hidden");
+    qrWrap.innerHTML = "";
+  }
   if (pin) {
     pinEl.classList.remove("hidden");
     pinEl.innerHTML = `PIN: <strong>${escapeHtml(pin)}</strong>`;
@@ -531,6 +710,21 @@ document.getElementById("btn-close-invite").onclick = () =>
   document.getElementById("invite-banner").classList.add("hidden");
 document.getElementById("btn-copy-invite-token").onclick = () => copyText(currentInvite.token);
 document.getElementById("btn-copy-invite-cmd").onclick = () => copyText(currentInvite.command);
+document.getElementById("btn-toggle-invite-qr").onclick = async () => {
+  const qrWrap = document.getElementById("invite-qr-wrap");
+  if (!qrWrap || !currentInvite.token) return;
+  if (!qrWrap.classList.contains("hidden")) {
+    qrWrap.classList.add("hidden");
+    return;
+  }
+  try {
+    const svg = await invoke("render_qr_svg", { content: currentInvite.token });
+    qrWrap.innerHTML = svg;
+    qrWrap.classList.remove("hidden");
+  } catch (err) {
+    showToast(String(err), true);
+  }
+};
 
 document.getElementById("btn-invite-more").onclick = async () => {
   try {
@@ -551,49 +745,126 @@ window.openDevice = async (target, viaSsh) => {
   }
 };
 
-document.getElementById("btn-refresh-mesh").onclick = async () => {
-  await refreshOverview(true);
+window.openDeviceIde = async (sshAlias, hostname, ideKind) => {
+  try {
+    const msg = await invoke("open_device_ide", {
+      sshAlias,
+      hostname,
+      ideKind,
+      remoteDir: null,
+    });
+    showToast(msg);
+  } catch (err) {
+    showToast(String(err), true);
+  }
 };
 
-document.getElementById("btn-stop-mesh").onclick = async () => {
+window.togglePrefDrawer = (prefKey) => {
+  if (openPrefDrawers.has(prefKey)) {
+    openPrefDrawers.delete(prefKey);
+  } else {
+    openPrefDrawers.add(prefKey);
+  }
+  if (latestOverview) renderOverview(latestOverview);
+};
+
+window.saveDevicePrefUi = async (hostname, safeId) => {
   try {
-    await invoke("stop_mesh");
-    document.getElementById("invite-banner").classList.add("hidden");
-    showToast(t("toast.stopped"));
+    const displayLabel = document.getElementById(`pref-label-${safeId}`)?.value?.trim() || null;
+    const sshUser = document.getElementById(`pref-user-${safeId}`)?.value?.trim() || null;
+    const remoteDir = document.getElementById(`pref-dir-${safeId}`)?.value?.trim() || null;
+    await invoke("save_device_pref", {
+      req: {
+        hostname,
+        display_label: displayLabel,
+        ssh_user: sshUser,
+        remote_dir: remoteDir,
+      },
+    });
+    openPrefDrawers.delete(hostname.toLowerCase());
+    showToast(t("toast.saved"));
     await refreshOverview(false);
   } catch (err) {
     showToast(String(err), true);
   }
 };
 
-document.getElementById("btn-init-mesh").onclick = async (e) => {
-  const btn = e.currentTarget;
-  btn.disabled = true;
-  btn.textContent = t("mesh.creating");
+window.switchProfile = async (networkName) => {
   try {
-    const res = await invoke("init_mesh", {
-      req: {
-        name: document.getElementById("init-name").value.trim() || null,
-        subnet: null,
-        fixed_ip: document.getElementById("init-ip").value.trim() || null,
-        use_pin: document.getElementById("init-pin").checked,
-        no_tun: document.getElementById("init-notun").checked,
-      },
-    });
-    showInviteBanner(match ? match[1] : res.command, res.command, res.pin);
+    const msg = await invoke("switch_profile", { networkName });
+    showToast(msg);
+    await refreshOverview(true);
   } catch (err) {
     showToast(String(err), true);
   }
 };
 
-window.openDevice = async (target, viaSsh) => {
+window.deleteProfile = async (networkName) => {
   try {
-    await invoke("open_device", { target, viaSsh });
-    showToast(viaSsh ? t("toast.openingSsh") : t("toast.openingRd"));
+    await invoke("delete_profile", { networkName });
+    showToast(t("toast.saved"));
+    await refreshOverview(false);
   } catch (err) {
     showToast(String(err), true);
   }
 };
+
+window.openLocalTunnelWeb = async (port) => {
+  try {
+    await invoke("open_external_url", { url: `http://127.0.0.1:${port}` });
+  } catch (err) {
+    showToast(String(err), true);
+  }
+};
+
+window.removeTunnel = async (bindAddr, localPort) => {
+  try {
+    await invoke("remove_custom_forward", { bindAddr, localPort });
+    await refreshOverview(false);
+  } catch (err) {
+    showToast(String(err), true);
+  }
+};
+
+document.querySelectorAll(".preset-chip").forEach((chip) => {
+  chip.addEventListener("click", () => {
+    const rp = document.getElementById("tunnel-remote-port");
+    const lbl = document.getElementById("tunnel-label");
+    if (rp) rp.value = chip.dataset.rport || "";
+    if (lbl) lbl.value = chip.dataset.label || "";
+  });
+});
+
+document.getElementById("btn-add-tunnel")?.addEventListener("click", async () => {
+  const selVal = document.getElementById("tunnel-device-select")?.value || "";
+  const [remoteIp, remoteHost] = selVal.split("|");
+  const remotePort = parseInt(document.getElementById("tunnel-remote-port")?.value || "", 10);
+  const localRaw = document.getElementById("tunnel-local-port")?.value?.trim();
+  const localPort = localRaw ? parseInt(localRaw, 10) : null;
+  const label = document.getElementById("tunnel-label")?.value?.trim() || "";
+  if (!remoteIp || !remotePort || remotePort < 1 || remotePort > 65535) {
+    showToast("Please select a device and enter a valid remote port (1-65535)", true);
+    return;
+  }
+  try {
+    const res = await invoke("add_custom_forward", {
+      req: {
+        label,
+        remote_host: remoteHost || remoteIp,
+        remote_ip: remoteIp,
+        remote_port: remotePort,
+        local_port: localPort,
+      },
+    });
+    document.getElementById("tunnel-remote-port").value = "";
+    document.getElementById("tunnel-local-port").value = "";
+    document.getElementById("tunnel-label").value = "";
+    showToast(`${res.label}: ${res.local_bind}`);
+    await refreshOverview(false);
+  } catch (err) {
+    showToast(String(err), true);
+  }
+});
 
 document.getElementById("btn-refresh-mesh").onclick = async () => {
   await refreshOverview(true);
@@ -747,11 +1018,17 @@ function renderAssistPanel(assist) {
         ${connBadge}
       </div>
       ${assist.pin ? `<div class="pin-banner">PIN: <strong>${escapeHtml(assist.pin)}</strong></div>` : ""}
-      <pre class="code-block">${escapeHtml(assist.token || "")}</pre>
-      <div class="actions">
-        <button class="btn primary" onclick="openDevice('${escapeHtml(assist.local_forward)}', false)">${t("mesh.openDesktop")}</button>
-        <button class="btn secondary" id="btn-copy-assist-tok">${t("assist.copyToken")}</button>
-        <button class="btn secondary" id="btn-copy-assist-cmd">${t("assist.copyCmd")}</button>
+      <div class="invite-body-split">
+        <div style="flex: 1; min-width: 0;">
+          <pre class="code-block">${escapeHtml(assist.token || "")}</pre>
+          <div class="actions" style="margin-top: 10px;">
+            <button class="btn primary" onclick="openDevice('${escapeHtml(assist.local_forward)}', false)">${t("mesh.openDesktop")}</button>
+            <button class="btn secondary" id="btn-copy-assist-tok">${t("assist.copyToken")}</button>
+            <button class="btn secondary" id="btn-copy-assist-cmd">${t("assist.copyCmd")}</button>
+            <button class="btn secondary" id="btn-toggle-assist-qr">${t("common.qrCode")}</button>
+          </div>
+        </div>
+        <div id="assist-qr-wrap" class="qr-box hidden"></div>
       </div>
       <details class="advanced">
         <summary>${t("assist.scriptsSummary")}</summary>
@@ -764,6 +1041,20 @@ function renderAssistPanel(assist) {
     `;
     document.getElementById("btn-copy-assist-tok").onclick = () => copyText(assist.token || "");
     document.getElementById("btn-copy-assist-cmd").onclick = () => copyText(assist.join_command || "");
+    document.getElementById("btn-toggle-assist-qr").onclick = async () => {
+      const box = document.getElementById("assist-qr-wrap");
+      if (!box || !assist.token) return;
+      if (!box.classList.contains("hidden")) {
+        box.classList.add("hidden");
+        return;
+      }
+      try {
+        box.innerHTML = await invoke("render_qr_svg", { content: assist.token });
+        box.classList.remove("hidden");
+      } catch (err) {
+        showToast(String(err), true);
+      }
+    };
     document.getElementById("btn-copy-assist-mac").onclick = () => copyText(assist.macos_script || "");
     document.getElementById("btn-copy-assist-linux").onclick = () => copyText(assist.linux_script || "");
     document.getElementById("btn-copy-assist-win").onclick = () => copyText(assist.windows_script || "");
@@ -938,6 +1229,108 @@ async function probePeersUi(apply) {
 }
 document.getElementById("btn-probe-peers").onclick = () => probePeersUi(false);
 document.getElementById("btn-apply-peers").onclick = () => probePeersUi(true);
+
+// ===== PRIVATE PEERS, KERNEL LOGS & DEEP LINKS =====
+document.getElementById("btn-save-private-peers")?.addEventListener("click", async () => {
+  const raw = document.getElementById("custom-peers-input")?.value || "";
+  const customPeers = raw
+    .split(/[\r\n,]+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const privateOnly = Boolean(document.getElementById("toggle-private-only")?.checked);
+  try {
+    const msg = await invoke("update_private_peers", {
+      req: { custom_peers: customPeers, private_only: privateOnly },
+    });
+    showToast(msg);
+    await refreshOverview(false);
+  } catch (err) {
+    showToast(String(err), true);
+  }
+});
+
+async function refreshKernelLogs() {
+  if (!invoke) return;
+  try {
+    const info = await invoke("get_kernel_info", { lines: 120 });
+    const metaEl = document.getElementById("kernel-meta-line");
+    if (metaEl) {
+      metaEl.textContent = `EasyTier ${info.version || "(not installed)"} · ${info.log_path}`;
+    }
+    const flagsEl = document.getElementById("kernel-flags-row");
+    if (flagsEl) {
+      flagsEl.innerHTML = [
+        `<span class="badge ${info.latency_first ? "pass" : "warn"}">latency_first=${info.latency_first}</span>`,
+        `<span class="badge ${info.enable_kcp_proxy ? "pass" : "warn"}">kcp_proxy=${info.enable_kcp_proxy}</span>`,
+        `<span class="badge ${info.no_tun ? "pass" : "warn"}">no_tun=${info.no_tun}</span>`,
+      ].join("");
+    }
+    const logEl = document.getElementById("kernel-log-pre");
+    if (logEl) {
+      logEl.textContent = info.logs || "(No EasyTier log output yet)";
+      logEl.scrollTop = logEl.scrollHeight;
+    }
+  } catch (err) {
+    showToast(String(err), true);
+  }
+}
+
+document.getElementById("btn-refresh-logs")?.addEventListener("click", refreshKernelLogs);
+document.getElementById("btn-upgrade-kernel")?.addEventListener("click", async (e) => {
+  const btn = e.currentTarget;
+  btn.disabled = true;
+  btn.textContent = t("kernel.upgrading");
+  try {
+    const msg = await invoke("upgrade_easytier_core");
+    showToast(msg);
+    await refreshKernelLogs();
+    await refreshOverview(false);
+  } catch (err) {
+    showToast(String(err), true);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = t("kernel.upgradeBtn");
+  }
+});
+
+async function handlePendingDeeplink() {
+  if (!invoke) return;
+  try {
+    const link = await invoke("get_pending_deeplink");
+    if (!link || !link.startsWith("tether://")) return;
+    let isAssist = false;
+    try {
+      const preview = await invoke("inspect_token", { tokenStr: link, pin: null });
+      isAssist = preview.mode === "assist";
+    } catch {
+      // PIN-protected or unknown mode -> default to Mesh Join view
+    }
+    const viewName = isAssist ? "assist" : "mesh";
+    document.querySelectorAll(".nav-btn").forEach((b) => {
+      b.classList.toggle("active", b.dataset.view === viewName);
+    });
+    document.querySelectorAll(".view").forEach((v) => {
+      v.classList.toggle("active", v.id === `view-${viewName}`);
+    });
+    if (isAssist) {
+      const input = document.getElementById("assist-join-token");
+      if (input) {
+        input.value = link;
+        input.dispatchEvent(new Event("input"));
+      }
+    } else {
+      const input = document.getElementById("join-token");
+      if (input) {
+        input.value = link;
+        input.dispatchEvent(new Event("input"));
+      }
+    }
+  } catch {
+    // ignore
+  }
+}
+
+handlePendingDeeplink();
 
 // ===== SETTINGS, LANGUAGE, AUTOSTART & GITHUB RELEASES UPDATER =====
 async function loadSettings() {

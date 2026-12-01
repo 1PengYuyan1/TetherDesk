@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::{Command as StdCommand, Stdio};
 use std::sync::Mutex;
@@ -10,14 +11,15 @@ use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent}
 use tauri::{AppHandle, Manager, RunEvent, State, WebviewWindow, WindowEvent};
 
 use tether_core::config::{
-    first_host_ip, generate_network_credentials, pick_free_subnet, NetworkConfig, RuntimeMode,
-    TetherConfig, ASSIST_TARGET_IP, DEFAULT_ASSIST_LOCAL_FORWARD_PORT, DEFAULT_ASSIST_RPC_PORT,
-    DEFAULT_ASSIST_SUBNET,
+    first_host_ip, generate_network_credentials, pick_free_subnet, DevicePreference, NetworkConfig,
+    RuntimeMode, SavedForwardRule, TetherConfig, ASSIST_TARGET_IP,
+    DEFAULT_ASSIST_LOCAL_FORWARD_PORT, DEFAULT_ASSIST_RPC_PORT, DEFAULT_ASSIST_SUBNET,
 };
 use tether_core::doctor::{self, DiagnosticReport};
 use tether_core::easytier::{
     self, AssistSessionGuard, AssistTunnelSpec, EnrichedMeshDevice, LocalNodeStatus,
 };
+use tether_core::ide::{self, DetectedIde, IdeKind};
 use tether_core::pack::{self, ScriptOs};
 use tether_core::peers::{self, PeerSelection};
 use tether_core::platform::{current_platform, occupied_ipv4_subnets, OsKind};
@@ -42,6 +44,7 @@ struct ActiveAssist {
 #[derive(Default)]
 struct AppState {
     assist: Mutex<Option<ActiveAssist>>,
+    pending_deeplink: Mutex<Option<String>>,
 }
 
 impl AppState {
@@ -75,6 +78,28 @@ struct AssistSnapshot {
 }
 
 #[derive(Debug, Clone, Serialize)]
+struct ProfileSummary {
+    network_name: String,
+    display_name: Option<String>,
+    subnet: String,
+    no_tun: bool,
+    private_only: bool,
+    peer_count: usize,
+    is_active: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct ActiveForwardView {
+    label: String,
+    remote_host: String,
+    remote_ip: String,
+    remote_port: u16,
+    local_bind: String,
+    local_port: u16,
+    active: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
 struct OverviewPayload {
     runtime_mode: RuntimeMode,
     rpc_portal: String,
@@ -83,6 +108,12 @@ struct OverviewPayload {
     network_name: Option<String>,
     subnet: Option<String>,
     configured_peers: Vec<String>,
+    custom_peers: Vec<String>,
+    private_only: bool,
+    profiles: Vec<ProfileSummary>,
+    custom_forwards: Vec<ActiveForwardView>,
+    device_prefs: BTreeMap<String, DevicePreference>,
+    detected_ides: Vec<DetectedIde>,
     node: LocalNodeStatus,
     devices: Vec<EnrichedMeshDevice>,
     ssh_synced: bool,
@@ -96,6 +127,10 @@ struct InitMeshReq {
     fixed_ip: Option<String>,
     use_pin: bool,
     no_tun: bool,
+    #[serde(default)]
+    custom_peers: Vec<String>,
+    #[serde(default)]
+    private_only: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -173,7 +208,7 @@ async fn get_overview(
                     .map(|d| SshHostEntry {
                         alias: d.ssh_alias.clone(),
                         hostname_ip: d.ssh_host.clone(),
-                        user: None,
+                        user: cfg.device_pref(&d.hostname).and_then(|p| p.ssh_user.clone()),
                         port: d.ssh_port,
                     })
                     .collect();
@@ -184,6 +219,58 @@ async fn get_overview(
         }
     }
 
+    let live_forwards = if node.running {
+        easytier::list_port_forwards_async(&cfg)
+            .await
+            .unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+
+    let saved_forwards = cfg
+        .network
+        .as_ref()
+        .map(|n| n.custom_forwards.clone())
+        .unwrap_or_default();
+    let custom_forwards: Vec<ActiveForwardView> = saved_forwards
+        .into_iter()
+        .map(|rule| {
+            let dst = format!("{}:{}", rule.remote_ip, rule.remote_port);
+            let matched = live_forwards.iter().find(|f| {
+                f.dst_addr == dst && f.bind_addr.ends_with(&format!(":{}", rule.local_port))
+            });
+            let (local_bind, active) = match matched {
+                Some(hit) => (hit.bind_addr.clone(), true),
+                None => (format!("127.0.0.1:{}", rule.local_port), false),
+            };
+            ActiveForwardView {
+                label: rule.label,
+                remote_host: rule.remote_host,
+                remote_ip: rule.remote_ip,
+                remote_port: rule.remote_port,
+                local_bind,
+                local_port: rule.local_port,
+                active,
+            }
+        })
+        .collect();
+
+    let active_net_name = cfg.network.as_ref().map(|n| n.network_name.clone());
+    let profiles: Vec<ProfileSummary> = cfg
+        .all_profiles()
+        .into_iter()
+        .map(|p| ProfileSummary {
+            is_active: active_net_name.as_deref() == Some(p.network_name.as_str()),
+            peer_count: p.effective_peers().len(),
+            network_name: p.network_name,
+            display_name: p.display_name,
+            subnet: p.subnet,
+            no_tun: p.no_tun,
+            private_only: p.private_only,
+        })
+        .collect();
+
+    // Clone assist metadata before releasing Mutex so RPC polling never blocks lock holders.
     let assist_meta = {
         let slot = state.assist.lock().unwrap_or_else(|e| e.into_inner());
         slot.as_ref().map(|a| {
@@ -235,8 +322,22 @@ async fn get_overview(
         configured_peers: cfg
             .network
             .as_ref()
-            .map(|n| n.peers.clone())
+            .map(|n| n.effective_peers())
             .unwrap_or_default(),
+        custom_peers: cfg
+            .network
+            .as_ref()
+            .map(|n| n.custom_peers.clone())
+            .unwrap_or_default(),
+        private_only: cfg
+            .network
+            .as_ref()
+            .map(|n| n.private_only)
+            .unwrap_or(false),
+        profiles,
+        custom_forwards,
+        device_prefs: cfg.device_prefs.clone(),
+        detected_ides: ide::detect_installed_ides(),
         node,
         devices,
         ssh_synced,
@@ -266,23 +367,44 @@ async fn init_mesh(req: InitMeshReq) -> Result<InitMeshRes, String> {
             .to_string(),
     };
 
-    let sel = peers::discover_and_select_peers(&network_name, &[])
-        .await
-        .map_err(|e| e.to_string())?;
+    let custom_peers: Vec<String> = req
+        .custom_peers
+        .into_iter()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .collect();
 
-    cfg.network = Some(NetworkConfig {
+    let public_peers = if req.private_only {
+        if custom_peers.is_empty() {
+            return Err("Private-only mode requires at least one custom peer URI (e.g. tcp://your-vps:11010).".into());
+        }
+        Vec::new()
+    } else {
+        let sel = peers::discover_and_select_peers(&network_name, &custom_peers)
+            .await
+            .map_err(|e| e.to_string())?;
+        sel.combined
+    };
+
+    let net_cfg = NetworkConfig {
         network_name: network_name.clone(),
         network_secret: network_secret.clone(),
         subnet: subnet.clone(),
         dhcp: false,
         fixed_ip: Some(seed_ip.clone()),
-        peers: sel.combined.clone(),
+        peers: public_peers,
         display_name: req.name.clone(),
         created_at: Utc::now(),
         latency_first: true,
         enable_kcp_proxy: true,
         no_tun: req.no_tun,
-    });
+        custom_peers,
+        private_only: req.private_only,
+        custom_forwards: Vec::new(),
+    };
+    let effective_peers = net_cfg.effective_peers();
+    cfg.network = Some(net_cfg);
+    cfg.upsert_active_profile();
     cfg.validate_isolation().map_err(|e| e.to_string())?;
     cfg.save().map_err(|e| e.to_string())?;
 
@@ -301,7 +423,7 @@ async fn init_mesh(req: InitMeshReq) -> Result<InitMeshRes, String> {
         network_name: network_name.clone(),
         network_secret,
         subnet: subnet.clone(),
-        peers: sel.combined.clone(),
+        peers: effective_peers.clone(),
         display_name: req.name,
         ssh_pubkey,
         assist_target_ip: None,
@@ -317,7 +439,7 @@ async fn init_mesh(req: InitMeshReq) -> Result<InitMeshRes, String> {
         subnet,
         seed_ip,
         pid,
-        peers: sel.combined,
+        peers: effective_peers,
         token: token_str,
         pin,
         join_command,
@@ -409,13 +531,18 @@ async fn join_mesh(req: JoinMeshReq) -> Result<JoinMeshRes, String> {
         latency_first: true,
         enable_kcp_proxy: true,
         no_tun: req.no_tun,
+        custom_peers: Vec::new(),
+        private_only: false,
+        custom_forwards: Vec::new(),
     });
+    cfg.upsert_active_profile();
     cfg.validate_isolation().map_err(|e| e.to_string())?;
     cfg.save().map_err(|e| e.to_string())?;
 
     let mut pid = easytier::start_mesh_daemon(&cfg, req.no_tun)
         .await
         .map_err(|e| e.to_string())?;
+
     if !user_supplied_ip {
         if let Ok(Some(_reassigned)) = easytier::reconcile_ip_collision(&mut cfg, req.no_tun).await
         {
@@ -598,7 +725,7 @@ fn export_pack(use_pin: bool) -> Result<PackExportRes, String> {
         network_name: net.network_name.clone(),
         network_secret: net.network_secret.clone(),
         subnet: net.subnet.clone(),
-        peers: net.peers.clone(),
+        peers: net.effective_peers(),
         display_name: net.display_name.clone(),
         ssh_pubkey,
         assist_target_ip: None,
@@ -854,7 +981,7 @@ async fn apply_doctor_fix(kind: String) -> Result<String, String> {
                 .map(|d| SshHostEntry {
                     alias: d.ssh_alias,
                     hostname_ip: d.ssh_host,
-                    user: None,
+                    user: cfg.device_pref(&d.hostname).and_then(|p| p.ssh_user.clone()),
                     port: d.ssh_port,
                 })
                 .collect();
@@ -1297,7 +1424,6 @@ async fn check_for_updates() -> Result<UpdateCheckResult, String> {
         .and_then(|a| a.get("name"))
         .and_then(|v| v.as_str())
         .map(String::from);
-
     let has_update = parse_semver_tuple(&tag) > parse_semver_tuple(&current);
 
     Ok(UpdateCheckResult {
@@ -1384,9 +1510,299 @@ async fn perform_update(
 }
 
 #[tauri::command]
+async fn open_device_ide(
+    ssh_alias: String,
+    hostname: String,
+    ide_kind: String,
+    remote_dir: Option<String>,
+) -> Result<String, String> {
+    let kind = IdeKind::parse_str(&ide_kind)
+        .ok_or_else(|| format!("Unsupported IDE `{ide_kind}`"))?;
+    let cfg = TetherConfig::load_or_default().map_err(|e| e.to_string())?;
+    let node = easytier::query_node_status_async(&cfg).await;
+    if node.running {
+        if let Ok(devices) =
+            easytier::inspect_mesh_devices(&cfg, &node, Duration::from_millis(650)).await
+        {
+            let entries: Vec<SshHostEntry> = devices
+                .iter()
+                .filter(|d| !d.is_local && !d.ipv4.is_empty())
+                .map(|d| SshHostEntry {
+                    alias: d.ssh_alias.clone(),
+                    hostname_ip: d.ssh_host.clone(),
+                    user: cfg.device_pref(&d.hostname).and_then(|p| p.ssh_user.clone()),
+                    port: d.ssh_port,
+                })
+                .collect();
+            if let Ok(path) = ssh::default_ssh_config_path() {
+                let _ = ssh::sync_ssh_config(&path, &entries);
+            }
+        }
+    }
+    let dir = remote_dir
+        .filter(|s| !s.trim().is_empty())
+        .or_else(|| {
+            cfg.device_pref(&hostname)
+                .and_then(|p| p.remote_dir.clone())
+        });
+    ide::launch_ide_remote_ssh(kind, &ssh_alias, dir.as_deref()).map_err(|e| e.to_string())
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct SaveDevicePrefReq {
+    hostname: String,
+    display_label: Option<String>,
+    ssh_user: Option<String>,
+    remote_dir: Option<String>,
+}
+
+#[tauri::command]
+async fn save_device_pref(req: SaveDevicePrefReq) -> Result<DevicePreference, String> {
+    let mut cfg = TetherConfig::load_or_default().map_err(|e| e.to_string())?;
+    let pref = DevicePreference {
+        display_label: req.display_label,
+        ssh_user: req.ssh_user,
+        remote_dir: req.remote_dir,
+    };
+    cfg.set_device_pref(&req.hostname, pref);
+    cfg.save().map_err(|e| e.to_string())?;
+
+    // Immediately re-sync ~/.ssh/config so the saved SSH username takes effect right away.
+    let node = easytier::query_node_status_async(&cfg).await;
+    if node.running {
+        if let Ok(devices) =
+            easytier::inspect_mesh_devices(&cfg, &node, Duration::from_millis(650)).await
+        {
+            let entries: Vec<SshHostEntry> = devices
+                .iter()
+                .filter(|d| !d.is_local && !d.ipv4.is_empty())
+                .map(|d| SshHostEntry {
+                    alias: d.ssh_alias.clone(),
+                    hostname_ip: d.ssh_host.clone(),
+                    user: cfg.device_pref(&d.hostname).and_then(|p| p.ssh_user.clone()),
+                    port: d.ssh_port,
+                })
+                .collect();
+            if let Ok(path) = ssh::default_ssh_config_path() {
+                let _ = ssh::sync_ssh_config(&path, &entries);
+            }
+        }
+    }
+
+    Ok(cfg
+        .device_pref(&req.hostname)
+        .cloned()
+        .unwrap_or_default())
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct AddCustomForwardReq {
+    label: String,
+    remote_host: String,
+    remote_ip: String,
+    remote_port: u16,
+    local_port: Option<u16>,
+}
+
+#[tauri::command]
+async fn add_custom_forward(req: AddCustomForwardReq) -> Result<ActiveForwardView, String> {
+    let mut cfg = TetherConfig::load_or_default().map_err(|e| e.to_string())?;
+    let cfg_clone = cfg.clone();
+    let rip = req.remote_ip.clone();
+    let rport = req.remote_port;
+    let lport = req.local_port;
+    let (local_bind, actual_local_port) = tokio::task::spawn_blocking(move || {
+        easytier::add_custom_port_forward(&cfg_clone, &rip, rport, lport)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())?;
+
+    let clean_label = if req.label.trim().is_empty() {
+        format!("{}:{}", req.remote_host, req.remote_port)
+    } else {
+        req.label.trim().to_string()
+    };
+
+    if let Some(net) = cfg.network.as_mut() {
+        net.custom_forwards.retain(|r| {
+            !(r.remote_ip == req.remote_ip && r.remote_port == req.remote_port)
+                && r.local_port != actual_local_port
+        });
+        net.custom_forwards.push(SavedForwardRule {
+            label: clean_label.clone(),
+            remote_host: req.remote_host.clone(),
+            remote_ip: req.remote_ip.clone(),
+            remote_port: req.remote_port,
+            local_port: actual_local_port,
+        });
+        cfg.upsert_active_profile();
+        cfg.save().map_err(|e| e.to_string())?;
+    }
+
+    Ok(ActiveForwardView {
+        label: clean_label,
+        remote_host: req.remote_host,
+        remote_ip: req.remote_ip,
+        remote_port: req.remote_port,
+        local_bind,
+        local_port: actual_local_port,
+        active: true,
+    })
+}
+
+#[tauri::command]
+async fn remove_custom_forward(bind_addr: String, local_port: u16) -> Result<bool, String> {
+    let mut cfg = TetherConfig::load_or_default().map_err(|e| e.to_string())?;
+    let cfg_clone = cfg.clone();
+    let bind_clone = bind_addr.clone();
+    let _ = tokio::task::spawn_blocking(move || {
+        easytier::remove_port_forward(&cfg_clone, "tcp", &bind_clone, None)
+    })
+    .await;
+
+    if let Some(net) = cfg.network.as_mut() {
+        net.custom_forwards.retain(|r| r.local_port != local_port);
+        cfg.upsert_active_profile();
+        cfg.save().map_err(|e| e.to_string())?;
+    }
+    Ok(true)
+}
+
+#[tauri::command]
+async fn switch_profile(network_name: String) -> Result<String, String> {
+    let mut cfg = TetherConfig::load_or_default().map_err(|e| e.to_string())?;
+    let target = cfg
+        .switch_profile(&network_name)
+        .map_err(|e| e.to_string())?;
+    cfg.save().map_err(|e| e.to_string())?;
+    let pid = easytier::start_mesh_daemon(&cfg, target.no_tun)
+        .await
+        .map_err(|e| e.to_string())?;
+    let _ = easytier::restore_saved_forwards(&cfg).await;
+    Ok(format!("Switched to {} (PID {pid})", target.network_name))
+}
+
+#[tauri::command]
+async fn delete_profile(network_name: String) -> Result<bool, String> {
+    let mut cfg = TetherConfig::load_or_default().map_err(|e| e.to_string())?;
+    let was_active = cfg
+        .network
+        .as_ref()
+        .map(|n| n.network_name == network_name)
+        .unwrap_or(false);
+    let removed = cfg.delete_profile(&network_name);
+    if removed {
+        cfg.save().map_err(|e| e.to_string())?;
+        if was_active {
+            let _ = easytier::stop_mesh_daemon(&cfg);
+        }
+    }
+    Ok(removed)
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct UpdatePrivatePeersReq {
+    custom_peers: Vec<String>,
+    private_only: bool,
+}
+
+#[tauri::command]
+async fn update_private_peers(req: UpdatePrivatePeersReq) -> Result<String, String> {
+    let mut cfg = TetherConfig::load_or_default().map_err(|e| e.to_string())?;
+    let clean: Vec<String> = req
+        .custom_peers
+        .into_iter()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .collect();
+    if req.private_only && clean.is_empty() {
+        return Err("Private-only mode requires at least one custom node URI.".into());
+    }
+    let net = cfg
+        .network
+        .as_mut()
+        .ok_or_else(|| "No active mesh network configured yet.".to_string())?;
+    net.custom_peers = clean;
+    net.private_only = req.private_only;
+    let total = net.effective_peers().len();
+    cfg.upsert_active_profile();
+    cfg.save().map_err(|e| e.to_string())?;
+    let reloaded = easytier::reload_mesh_daemon_if_running(&cfg)
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(match reloaded {
+        Some(pid) => format!("Applied {total} node(s) and reloaded daemon (PID {pid})"),
+        None => format!("Saved {total} node(s)"),
+    })
+}
+
+#[tauri::command]
+fn render_qr_svg(content: String) -> Result<String, String> {
+    token::render_qr_svg(&content).map_err(|e| e.to_string())
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct KernelInfoRes {
+    version: Option<String>,
+    binary_path: Option<String>,
+    log_path: String,
+    latency_first: bool,
+    enable_kcp_proxy: bool,
+    no_tun: bool,
+    logs: String,
+}
+
+#[tauri::command]
+async fn get_kernel_info(lines: Option<usize>) -> Result<KernelInfoRes, String> {
+    let cfg = TetherConfig::load_or_default().map_err(|e| e.to_string())?;
+    let line_count = lines.unwrap_or(100);
+    tokio::task::spawn_blocking(move || {
+        let bins = easytier::find_binaries(&cfg);
+        let logs = easytier::read_kernel_log_tail(&cfg, line_count);
+        let net = cfg.network.as_ref();
+        KernelInfoRes {
+            version: bins.as_ref().and_then(|b| b.version.clone()),
+            binary_path: bins.as_ref().map(|b| b.core.display().to_string()),
+            log_path: cfg.log_dir().join("easytier.log").display().to_string(),
+            latency_first: net.map(|n| n.latency_first).unwrap_or(true),
+            enable_kcp_proxy: net.map(|n| n.enable_kcp_proxy).unwrap_or(true),
+            no_tun: net.map(|n| n.no_tun).unwrap_or(false),
+            logs,
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn upgrade_easytier_core() -> Result<String, String> {
+    let cfg = TetherConfig::load_or_default().map_err(|e| e.to_string())?;
+    let (bins, reloaded) = easytier::upgrade_official_binaries(&cfg)
+        .await
+        .map_err(|e| e.to_string())?;
+    let ver = bins.version.unwrap_or_else(|| "latest".into());
+    Ok(match reloaded {
+        Some(pid) => format!("Updated EasyTier to {ver} and reloaded daemon (PID {pid})"),
+        None => format!("Updated EasyTier to {ver}"),
+    })
+}
+
+#[tauri::command]
+fn get_pending_deeplink(state: State<'_, AppState>) -> Option<String> {
+    let mut slot = state
+        .pending_deeplink
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    slot.take()
+}
+
+#[tauri::command]
 fn open_external_url(url: String) -> Result<(), String> {
-    if !url.starts_with("https://github.com/1PengYuyan1/TetherDesk") {
-        return Err("Only official TetherDesk GitHub URLs are permitted".into());
+    let allowed = url.starts_with("https://github.com/1PengYuyan1/TetherDesk")
+        || url.starts_with("http://127.0.0.1:");
+    if !allowed {
+        return Err("Only official TetherDesk GitHub URLs or local 127.0.0.1 forwarded ports are permitted".into());
     }
     #[cfg(target_os = "macos")]
     {
@@ -1454,8 +1870,14 @@ fn show_main_window(app: &AppHandle) {
 }
 
 pub fn run() {
+    let initial_deeplink = std::env::args().skip(1).find(|a| a.starts_with("tether://"));
+    let app_state = AppState {
+        assist: Mutex::new(None),
+        pending_deeplink: Mutex::new(initial_deeplink),
+    };
+
     let app = tauri::Builder::default()
-        .manage(AppState::default())
+        .manage(app_state)
         .setup(|app| {
             let show_item = MenuItem::with_id(app, "show", "Open TetherDesk", true, None::<&str>)?;
             let stop_assist_item = MenuItem::with_id(
@@ -1537,6 +1959,17 @@ pub fn run() {
             join_mesh,
             stop_mesh,
             open_device,
+            open_device_ide,
+            save_device_pref,
+            add_custom_forward,
+            remove_custom_forward,
+            switch_profile,
+            delete_profile,
+            update_private_peers,
+            render_qr_svg,
+            get_kernel_info,
+            upgrade_easytier_core,
+            get_pending_deeplink,
             export_pack,
             start_assist_host,
             start_assist_join,

@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::net::Ipv4Addr;
 use std::path::{Path, PathBuf};
@@ -43,6 +43,28 @@ fn default_true() -> bool {
     true
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+pub struct DevicePreference {
+    /// Custom human-friendly note/label for this device (e.g. "Lab RTX 4090").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display_label: Option<String>,
+    /// Remembered SSH login username (synced into `~/.ssh/config` `User` line).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ssh_user: Option<String>,
+    /// Default remote project directory opened by IDE Remote-SSH (e.g. `/home/ubuntu/work`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remote_dir: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct SavedForwardRule {
+    pub label: String,
+    pub remote_host: String,
+    pub remote_ip: String,
+    pub remote_port: u16,
+    pub local_port: u16,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct NetworkConfig {
     pub network_name: String,
@@ -69,6 +91,39 @@ pub struct NetworkConfig {
     /// Persist zero-TUN mode so daemon reloads preserve `--no-tun`.
     #[serde(default)]
     pub no_tun: bool,
+    /// User-supplied private/self-hosted EasyTier rendezvous nodes (e.g. `tcp://my-vps:11010`).
+    #[serde(default)]
+    pub custom_peers: Vec<String>,
+    /// When true, connect ONLY via `custom_peers` and never use public community nodes.
+    #[serde(default)]
+    pub private_only: bool,
+    /// Persisted user-configured TCP port forwards (Dev Tunnels).
+    #[serde(default)]
+    pub custom_forwards: Vec<SavedForwardRule>,
+}
+
+impl NetworkConfig {
+    /// Returns deduplicated peer URIs actually written to `easytier.toml` (`custom_peers` first,
+    /// followed by public `peers` unless `private_only` is enabled).
+    pub fn effective_peers(&self) -> Vec<String> {
+        let mut seen = HashSet::new();
+        let mut out = Vec::new();
+        for p in &self.custom_peers {
+            let trimmed = p.trim();
+            if !trimmed.is_empty() && seen.insert(trimmed.to_string()) {
+                out.push(trimmed.to_string());
+            }
+        }
+        if !self.private_only {
+            for p in &self.peers {
+                let trimmed = p.trim();
+                if !trimmed.is_empty() && seen.insert(trimmed.to_string()) {
+                    out.push(trimmed.to_string());
+                }
+            }
+        }
+        out
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -82,6 +137,12 @@ pub struct TetherConfig {
     pub hostname: String,
     pub service_name: String,
     pub network: Option<NetworkConfig>,
+    /// Saved multi-network profiles (supports quick switching between personal/team/lab meshes).
+    #[serde(default)]
+    pub profiles: Vec<NetworkConfig>,
+    /// Per-device preferences keyed by lowercase hostname (SSH user, remote workspace dir, note).
+    #[serde(default)]
+    pub device_prefs: BTreeMap<String, DevicePreference>,
 }
 
 impl TetherConfig {
@@ -136,6 +197,8 @@ impl TetherConfig {
             hostname: sanitize_hostname(&host),
             service_name: Self::default_service_name(RuntimeMode::Isolated),
             network: None,
+            profiles: Vec::new(),
+            device_prefs: BTreeMap::new(),
         };
         cfg.validate_isolation()?;
         Ok(cfg)
@@ -194,6 +257,100 @@ impl TetherConfig {
         let content = toml::to_string_pretty(self)?;
         atomic_write_private(&path, content.as_bytes())?;
         Ok(())
+    }
+
+    /// Upserts `self.network` into `self.profiles` so switching networks never loses saved profiles.
+    pub fn upsert_active_profile(&mut self) {
+        if let Some(active) = self.network.clone() {
+            if let Some(slot) = self
+                .profiles
+                .iter_mut()
+                .find(|p| p.network_name == active.network_name)
+            {
+                *slot = active;
+            } else {
+                self.profiles.push(active);
+            }
+        }
+    }
+
+    /// Returns all known profiles (automatically including `self.network` if not yet in `profiles`).
+    pub fn all_profiles(&self) -> Vec<NetworkConfig> {
+        let mut list = self.profiles.clone();
+        if let Some(active) = &self.network {
+            if let Some(slot) = list
+                .iter_mut()
+                .find(|p| p.network_name == active.network_name)
+            {
+                *slot = active.clone();
+            } else {
+                list.insert(0, active.clone());
+            }
+        }
+        list
+    }
+
+    /// Switches `self.network` to the saved profile matching `network_name` (or `display_name`).
+    pub fn switch_profile(&mut self, query: &str) -> Result<NetworkConfig> {
+        self.upsert_active_profile();
+        let q = query.trim();
+        let target = self
+            .profiles
+            .iter()
+            .find(|p| {
+                p.network_name == q
+                    || p.display_name
+                        .as_deref()
+                        .map(|d| d.eq_ignore_ascii_case(q))
+                        .unwrap_or(false)
+            })
+            .cloned()
+            .ok_or_else(|| TetherError::Config(format!("saved profile `{q}` not found")))?;
+        self.network = Some(target.clone());
+        self.validate_isolation()?;
+        Ok(target)
+    }
+
+    /// Deletes a saved profile by `network_name`. Returns true if removed.
+    pub fn delete_profile(&mut self, network_name: &str) -> bool {
+        let before = self.profiles.len();
+        self.profiles.retain(|p| p.network_name != network_name);
+        let removed_active = self
+            .network
+            .as_ref()
+            .map(|n| n.network_name == network_name)
+            .unwrap_or(false);
+        if removed_active {
+            self.network = self.profiles.first().cloned();
+        }
+        self.profiles.len() < before || removed_active
+    }
+
+    pub fn device_pref(&self, hostname: &str) -> Option<&DevicePreference> {
+        self.device_prefs.get(&hostname.to_ascii_lowercase())
+    }
+
+    pub fn set_device_pref(&mut self, hostname: &str, pref: DevicePreference) {
+        let key = hostname.to_ascii_lowercase();
+        let clean = DevicePreference {
+            display_label: pref
+                .display_label
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty()),
+            ssh_user: pref
+                .ssh_user
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty()),
+            remote_dir: pref
+                .remote_dir
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty()),
+        };
+        if clean.display_label.is_none() && clean.ssh_user.is_none() && clean.remote_dir.is_none() {
+            self.device_prefs.remove(&key);
+        } else {
+            self.device_prefs.insert(key, clean);
+        }
     }
 
     /// Hard isolation guard: prevents `Isolated` mode from ever colliding with production
@@ -310,7 +467,7 @@ impl TetherConfig {
         out.push_str(&format!("network_name = {:?}\n", net.network_name));
         out.push_str(&format!("network_secret = {:?}\n\n", net.network_secret));
 
-        for peer in &net.peers {
+        for peer in net.effective_peers() {
             out.push_str("[[peer]]\n");
             out.push_str(&format!("uri = {:?}\n\n", peer));
         }
@@ -563,6 +720,9 @@ mod tests {
             latency_first: true,
             enable_kcp_proxy: true,
             no_tun: false,
+            custom_peers: Vec::new(),
+            private_only: false,
+            custom_forwards: Vec::new(),
         });
         assert!(matches!(
             cfg.validate_isolation(),
@@ -600,18 +760,88 @@ mod tests {
             latency_first: true,
             enable_kcp_proxy: true,
             no_tun: true,
+            custom_peers: vec!["tcp://my-vps.internal:11010".into()],
+            private_only: false,
+            custom_forwards: Vec::new(),
         });
+        cfg.upsert_active_profile();
         cfg.save().unwrap();
 
         let loaded = TetherConfig::load_from_dir(dir.path()).unwrap();
         assert_eq!(loaded.rpc_port, DEFAULT_ISOLATED_RPC_PORT);
         assert!(loaded.network.as_ref().unwrap().no_tun);
+        assert_eq!(loaded.all_profiles().len(), 1);
         let toml_text = loaded.render_easytier_toml().unwrap();
         assert!(toml_text.contains("enable_encryption = true"));
         assert!(toml_text.contains("latency_first = true"));
         assert!(toml_text.contains("enable_kcp_proxy = true"));
+        assert!(toml_text.contains("tcp://my-vps.internal:11010"));
+        assert!(toml_text.contains("tcp://public.easytier.top:11010"));
         assert!(toml_text.contains("127.0.0.1:15899"));
         assert!(toml_text.contains("10.127.42.1/24"));
+    }
+
+    #[test]
+    fn private_only_and_multi_profile_switching_work() {
+        let dir = TempDir::new().unwrap();
+        let mut cfg = TetherConfig::new_isolated(Some(dir.path().to_path_buf())).unwrap();
+        cfg.network = Some(NetworkConfig {
+            network_name: "home-net".into(),
+            network_secret: "sec1".into(),
+            subnet: "10.127.11.0/24".into(),
+            dhcp: false,
+            fixed_ip: Some("10.127.11.1".into()),
+            peers: vec!["tcp://public.easytier.top:11010".into()],
+            display_name: Some("Home".into()),
+            created_at: Utc::now(),
+            latency_first: true,
+            enable_kcp_proxy: true,
+            no_tun: true,
+            custom_peers: vec!["tcp://192.0.2.10:11010".into()],
+            private_only: true,
+            custom_forwards: Vec::new(),
+        });
+        cfg.upsert_active_profile();
+
+        let toml_private = cfg.render_easytier_toml().unwrap();
+        assert!(toml_private.contains("tcp://192.0.2.10:11010"));
+        assert!(!toml_private.contains("public.easytier.top"));
+
+        cfg.network = Some(NetworkConfig {
+            network_name: "lab-net".into(),
+            network_secret: "sec2".into(),
+            subnet: "10.127.22.0/24".into(),
+            dhcp: false,
+            fixed_ip: Some("10.127.22.1".into()),
+            peers: vec!["tcp://public.easytier.top:11010".into()],
+            display_name: Some("Lab".into()),
+            created_at: Utc::now(),
+            latency_first: true,
+            enable_kcp_proxy: true,
+            no_tun: true,
+            custom_peers: Vec::new(),
+            private_only: false,
+            custom_forwards: Vec::new(),
+        });
+        cfg.upsert_active_profile();
+        assert_eq!(cfg.all_profiles().len(), 2);
+
+        cfg.switch_profile("home-net").unwrap();
+        assert_eq!(cfg.network.as_ref().unwrap().network_name, "home-net");
+
+        cfg.set_device_pref(
+            "Ubuntu-GPU",
+            DevicePreference {
+                display_label: Some("Lab 4090".into()),
+                ssh_user: Some("ubuntu".into()),
+                remote_dir: Some("/home/ubuntu/repo".into()),
+            },
+        );
+        assert_eq!(
+            cfg.device_pref("ubuntu-gpu")
+                .and_then(|p| p.ssh_user.as_deref()),
+            Some("ubuntu")
+        );
     }
 
     #[test]

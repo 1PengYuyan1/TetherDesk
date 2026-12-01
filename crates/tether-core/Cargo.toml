@@ -18,6 +18,7 @@ flate2.workspace = true
 hex.workspace = true
 hostname.workspace = true
 ipnet.workspace = true
+qrcode.workspace = true
 rand.workspace = true
 reqwest.workspace = true
 serde.workspace = true

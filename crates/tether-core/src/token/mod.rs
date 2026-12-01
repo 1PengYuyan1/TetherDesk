@@ -201,6 +201,30 @@ pub fn generate_pin() -> String {
     format!("{n:06}")
 }
 
+/// Renders an offline monochrome SVG QR code for a pairing token or command.
+pub fn render_qr_svg(content: &str) -> Result<String> {
+    let code = qrcode::QrCode::new(content.as_bytes())
+        .map_err(|e| TetherError::Token(format!("failed to encode QR code: {e}")))?;
+    let svg = code
+        .render::<qrcode::render::svg::Color>()
+        .min_dimensions(200, 200)
+        .quiet_zone(true)
+        .dark_color(qrcode::render::svg::Color("#0b0f19"))
+        .light_color(qrcode::render::svg::Color("#ffffff"))
+        .build();
+    Ok(svg)
+}
+
+/// Renders a compact Unicode half-block QR code suitable for terminal output.
+pub fn render_qr_unicode(content: &str) -> Result<String> {
+    let code = qrcode::QrCode::new(content.as_bytes())
+        .map_err(|e| TetherError::Token(format!("failed to encode QR code: {e}")))?;
+    Ok(code
+        .render::<qrcode::render::unicode::Dense1x2>()
+        .quiet_zone(true)
+        .build())
+}
+
 fn validate_pin(pin: &str) -> Result<()> {
     if pin.trim().len() < 4 {
         return Err(TetherError::Token(
@@ -311,4 +335,15 @@ mod tests {
         p.ssh_pubkey = Some("-----BEGIN OPENSSH PRIVATE KEY-----".into());
         assert!(encode_token(&p, None).is_err());
     }
+
+    #[test]
+    fn renders_offline_qr_svg_and_unicode() {
+        let svg = render_qr_svg("tether://v1:sample-token-payload").unwrap();
+        assert!(svg.starts_with("<?xml") || svg.starts_with("<svg"));
+        assert!(svg.contains("</svg>"));
+
+        let uni = render_qr_unicode("tether://v1:sample-token-payload").unwrap();
+        assert!(!uni.trim().is_empty());
+    }
+
 }
