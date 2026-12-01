@@ -3,8 +3,8 @@
 **免买中继服务器、零代理冲突、一键把个人和团队的多台设备组成加密 P2P 直连网络**，同时打通 **RustDesk 满速 IP 直连（21118）** 与 **SSH / IDE（Antigravity / VS Code / Cursor）远程开发**，并内置**免提权临时一键远程协助**模式。
 
 - **开源协议**：MIT
-- **下载安装**：前往 [GitHub Releases](https://github.com/1PengYuyan1/TetherDesk/releases) 获取 macOS (`.dmg`) / Ubuntu & Linux (`.deb` / `.AppImage`) / Windows (`.msi`) 桌面客户端与全平台 CLI
-- **前置搭配**：远程桌面需配合开源客户端 [RustDesk](https://rustdesk.com/)（见下方[三端一键安装命令](#0-前置依赖一键安装-rustdesk)）
+- **一键部署**：一条命令装齐 **运行环境（EasyTier 隔离引擎） + RustDesk + TetherDesk 桌面端 & CLI**，见下方 [macOS / Ubuntu / Windows 一键部署](#一键部署环境--rustdesk--tetherdesk-桌面端--cli)
+- **手动下载**：[TetherDesk GitHub Releases](https://github.com/1PengYuyan1/TetherDesk/releases)（`.dmg` / `.deb` / `.AppImage` / `.msi` / `.exe`）· [RustDesk 官网](https://rustdesk.com/)（[Releases](https://github.com/rustdesk/rustdesk/releases/latest)）
 - **架构演进**：Rust Cargo Workspace（`tether-core` 纯库 + `tether-cli` 单二进制 + Tauri v2 桌面端与系统托盘）
 
 ---
@@ -71,37 +71,60 @@ flowchart LR
 
 ## 快速开始
 
-### 0. 前置依赖：一键安装 RustDesk
+### 一键部署（环境 + RustDesk + TetherDesk 桌面端 & CLI）
 
-TetherDesk 负责**免服务器加密 P2P 组网与抗代理直连通道**，远程桌面画面需配合开源客户端 **RustDesk** 使用（无需自建 RustDesk 服务器）：
+一条命令自动完成以下 4 项安装（全部直连官方 GitHub Releases，CLI 强制 SHA256 校验；**已有 RustDesk / EasyTier 配置绝不覆盖**）：
 
-- **RustDesk 官网**：https://rustdesk.com/
-- **RustDesk 官方下载页（GitHub Releases）**：https://github.com/rustdesk/rustdesk/releases/latest
+| 自动安装组件 | 说明 |
+| :--- | :--- |
+| **TetherDesk CLI (`tether`)** | 自动识别架构下载并校验 SHA256，自动配置 `PATH` |
+| **TetherDesk 桌面端** | macOS `/Applications/TetherDesk.app` · Ubuntu `.deb`（含全部依赖） · Windows 安装包 |
+| **RustDesk 客户端** | 未安装时自动从官方渠道安装；已安装则原样保留，绝不改动密码 |
+| **EasyTier 隔离运行环境** | 预装到 `~/.tetherdesk/bin/`，完全独立隔离，绝不触碰 `/etc/easytier` |
 
-各平台终端一键安装命令：
-
-- **macOS（Homebrew）**
-  ```bash
-  brew install --cask rustdesk
-  ```
-- **Ubuntu / Debian（自动匹配 `x86_64` / `aarch64` 最新官方 `.deb`）**
-  ```bash
-  ARCH=$(uname -m) && URL=$(curl -fsSL https://api.github.com/repos/rustdesk/rustdesk/releases/latest | grep -oE "https://[^\"]+/rustdesk-[0-9.]+-${ARCH}\.deb" | head -n 1) && curl -fSL "$URL" -o /tmp/rustdesk.deb && sudo apt install -y /tmp/rustdesk.deb && rm -f /tmp/rustdesk.deb
-  ```
-- **Windows（PowerShell / 终端，Winget）**
-  ```powershell
-  winget install --id RustDesk.RustDesk -e
-  ```
-
-> 提示：被控端安装完 RustDesk 后只需按系统提示授予权限并设置访问密码；TetherDesk 会自动无损开启直连监听（`direct-server = 'Y'`），**绝不修改你的 RustDesk 密码**。
-
-### 方式一：官方一键安装（TetherDesk CLI）
+#### macOS（Apple Silicon / Intel）
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/1PengYuyan1/TetherDesk/main/scripts/install.sh | bash
 ```
 
-### 方式二：源码构建 CLI 与 Phase 2 Tauri v2 桌面端
+> 仅安装 CLI + 运行环境（跳过桌面端与 RustDesk，全程免 `sudo`）：
+> ```bash
+> curl -fsSL https://raw.githubusercontent.com/1PengYuyan1/TetherDesk/main/scripts/install.sh | bash -s -- --cli-only
+> ```
+
+#### Ubuntu / Debian（`x86_64` / `aarch64`）
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/1PengYuyan1/TetherDesk/main/scripts/install.sh | bash
+```
+
+> - 桌面完整部署会在安装 `.deb`（TetherDesk 桌面端与 RustDesk）时请求 `sudo` 权限，并自动补齐 GTK / WebKitGTK 等桌面依赖。
+> - 无桌面服务器 / 仅装 CLI + 运行环境（免 `sudo`）：
+>   ```bash
+>   curl -fsSL https://raw.githubusercontent.com/1PengYuyan1/TetherDesk/main/scripts/install.sh | bash -s -- --cli-only
+>   ```
+
+#### Windows（PowerShell）
+
+```powershell
+irm https://raw.githubusercontent.com/1PengYuyan1/TetherDesk/main/scripts/install.ps1 | iex
+```
+
+> 仅安装 CLI + 运行环境（跳过桌面端与 RustDesk）：
+> ```powershell
+> $env:TETHERDESK_CLI_ONLY="1"; irm https://raw.githubusercontent.com/1PengYuyan1/TetherDesk/main/scripts/install.ps1 | iex
+> ```
+
+#### 手动下载与单独安装网址
+
+- **TetherDesk 全平台安装包**：https://github.com/1PengYuyan1/TetherDesk/releases/latest
+- **RustDesk 官网 / Releases**：https://rustdesk.com/ · https://github.com/rustdesk/rustdesk/releases/latest
+  - 单独安装 RustDesk：macOS `brew install --cask rustdesk` · Windows `winget install --id RustDesk.RustDesk -e`
+
+> 提示：被控端安装完 RustDesk 后只需按系统提示授予权限并设置访问密码；TetherDesk 会自动无损开启直连监听（`direct-server = 'Y'`），**绝不修改你的 RustDesk 密码**。
+
+### 源码构建（开发者可选）
 
 ```bash
 # 1. 构建并安装 CLI (`tether`) 到 ~/.cargo/bin
