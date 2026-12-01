@@ -1587,12 +1587,12 @@ function initMacExperience() {
     syncMotionIcons();
   });
 
-  // ===== 60fps BACKDROP-STYLE APPLE LOGO ↔ FINDER FACE ORBITAL ECLIPSE ENGINE =====
-  // Faithfully mirrors Backdrop's 13.2s 60fps RGB-timewarp loop:
-  //   Act 1 (0.0s–6.2s): Glowing bitten Apple Logo with orbital rim-light sweep
-  //   Pause (6.2s–6.7s): Velvet eclipse beat
-  //   Act 2 (6.7s–12.7s): Sculpted Finder smiling face with right-to-left light sweep & split-chin line
-  //   Pause (12.7s–13.2s): Seamless loop back to Apple Logo
+  // ===== 60fps BACKDROP-STYLE TRIM-PATH LIGHT-DRAW + TEMPORAL RGB TIMEWARP ENGINE =====
+  // Mirrors Backdrop's exact 13.2s seamless loop observed frame-by-frame:
+  //   - Progressive trim-path drawing & retraction along the Apple Logo & Finder contours
+  //   - True temporal RGB Timewarp (Warm channel leads by +dt, Cool channel lags by -dt)
+  //     -> warm amber-orange leading tips on draw-in, electric blue-violet trailing sparks on retract-out
+  //   - Zero dead blank pause: smooth overlapping handoff between Apple Logo ↔ Finder Face
   const showcaseCanvas = document.getElementById("mac-logo-canvas");
   const sidebarCanvas = document.getElementById("mac-sidebar-logo-canvas");
   const miniCanvas = document.getElementById("mac-mini-logo-canvas");
@@ -1609,6 +1609,124 @@ function initMacExperience() {
   const APPLE_LEAF_PATH = new Path2D(
     "M 554.1 159.4 c 31.1 -36.9 53.1 -88.1 53.1 -139.3 c 0 -7.1 -0.6 -14.3 -1.9 -20.1 c -50.6 1.9 -110.8 33.7 -147.1 75.8 c -28.5 32.4 -55.1 83.6 -55.1 135.5 c 0 7.8 1.3 15.6 1.9 18.1 c 3.2 0.6 8.4 1.3 13.6 1.3 c 45.4 0 102.5 -30.4 135.5 -71.3 z"
   );
+
+  // Precompute arc-length-parameterized polylines for silky 60fps trim-path drawing & retraction
+  function buildPolylineFromCubics(cubics, stepsPerSeg = 22) {
+    const pts = [];
+    let totalLen = 0;
+    for (let s = 0; s < cubics.length; s++) {
+      const [x0, y0, x1, y1, x2, y2, x3, y3] = cubics[s];
+      const startStep = s === 0 ? 0 : 1;
+      for (let i = startStep; i <= stepsPerSeg; i++) {
+        const t = i / stepsPerSeg;
+        const mt = 1 - t;
+        const x =
+          mt * mt * mt * x0 +
+          3 * mt * mt * t * x1 +
+          3 * mt * t * t * x2 +
+          t * t * t * x3;
+        const y =
+          mt * mt * mt * y0 +
+          3 * mt * mt * t * y1 +
+          3 * mt * t * t * y2 +
+          t * t * t * y3;
+        if (pts.length > 0) {
+          const prev = pts[pts.length - 1];
+          totalLen += Math.hypot(x - prev.x, y - prev.y);
+        }
+        pts.push({ x, y, len: totalLen });
+      }
+    }
+    const inv = totalLen > 0 ? 1 / totalLen : 1;
+    for (let i = 0; i < pts.length; i++) pts[i].u = pts[i].len * inv;
+    return pts;
+  }
+
+  // Exact absolute cubic Beziers for canonical Apple body & leaf
+  const APPLE_BODY_POLY = buildPolylineFromCubics([
+    [788.1, 340.9, 782.3, 345.4, 679.9, 403.1, 679.9, 531.4],
+    [679.9, 531.4, 679.9, 679.8, 810.2, 732.3, 814.1, 733.6],
+    [814.1, 733.6, 813.5, 736.8, 793.4, 805.5, 745.4, 875.5],
+    [745.4, 875.5, 702.6, 937.1, 657.9, 998.6, 589.9, 998.6],
+    [589.9, 998.6, 521.9, 998.6, 504.4, 959.1, 425.9, 959.1],
+    [425.9, 959.1, 349.4, 959.1, 322.2, 999.9, 260.0, 999.9],
+    [260.0, 999.9, 197.8, 999.9, 154.4, 942.8, 104.5, 872.5],
+    [104.5, 872.5, 46.7, 790.7, 0.0, 663.0, 0.0, 541.8],
+    [0.0, 541.8, 0.0, 347.4, 126.4, 244.3, 250.8, 244.3],
+    [250.8, 244.3, 316.9, 244.3, 372.0, 287.7, 413.5, 287.7],
+    [413.5, 287.7, 453.0, 287.7, 514.6, 241.7, 589.8, 241.7],
+    [589.8, 241.7, 618.3, 241.7, 720.7, 244.3, 788.1, 340.9],
+  ], 24);
+
+  const APPLE_LEAF_POLY = buildPolylineFromCubics([
+    [554.1, 159.4, 585.2, 122.5, 607.2, 71.3, 607.2, 20.1],
+    [607.2, 20.1, 607.2, 13.0, 606.6, 5.8, 605.3, 0.0],
+    [605.3, 0.0, 554.7, 1.9, 494.5, 33.7, 458.2, 75.8],
+    [458.2, 75.8, 429.7, 108.2, 403.1, 159.4, 403.1, 211.3],
+    [403.1, 211.3, 403.1, 219.1, 404.4, 226.9, 405.0, 229.4],
+    [405.0, 229.4, 408.2, 230.0, 413.4, 230.7, 418.6, 230.7],
+    [418.6, 230.7, 464.0, 230.7, 521.1, 200.3, 554.1, 159.4],
+  ], 18);
+
+  // Continuous Finder S-nose + step + vertical drop + lower chin continuation
+  const FINDER_NOSE_FULL_POLY = buildPolylineFromCubics([
+    [0.125, -0.62, -0.025, -0.35, -0.105, -0.09, -0.08, 0.1],
+    [-0.08, 0.1, -0.075, 0.155, -0.035, 0.165, 0.01, 0.165],
+    [0.01, 0.165, 0.06, 0.165, 0.11, 0.165, 0.142, 0.165],
+    [0.142, 0.165, 0.165, 0.165, 0.165, 0.18, 0.165, 0.205],
+    [0.165, 0.205, 0.165, 0.28, 0.165, 0.35, 0.165, 0.415],
+    [0.165, 0.415, 0.172, 0.56, 0.186, 0.7, 0.215, 0.84],
+  ], 22);
+
+  const FINDER_SMILE_POLY = buildPolylineFromCubics([
+    [-0.43, 0.285, -0.22, 0.61, 0.22, 0.61, 0.43, 0.285],
+  ], 48);
+
+  function samplePolyPoint(poly, u) {
+    const uc = u <= 0 ? 0 : u >= 1 ? 1 : u;
+    let lo = 0;
+    let hi = poly.length - 1;
+    while (lo + 1 < hi) {
+      const mid = (lo + hi) >> 1;
+      if (poly[mid].u <= uc) lo = mid;
+      else hi = mid;
+    }
+    const a = poly[lo];
+    const b = poly[hi];
+    const span = b.u - a.u;
+    const f = span > 1e-6 ? (uc - a.u) / span : 0;
+    return { x: a.x + (b.x - a.x) * f, y: a.y + (b.y - a.y) * f };
+  }
+
+  function traceTrimmedPoly(c, poly, u0, u1, scale = 1) {
+    if (u1 - u0 <= 0.001) return false;
+    const drawSpan = (a, b) => {
+      const s = Math.max(0, Math.min(1, a));
+      const e = Math.max(0, Math.min(1, b));
+      if (e - s <= 0.001) return;
+      const pStart = samplePolyPoint(poly, s);
+      c.moveTo(pStart.x * scale, pStart.y * scale);
+      for (let i = 0; i < poly.length; i++) {
+        const pt = poly[i];
+        if (pt.u > s && pt.u < e) {
+          c.lineTo(pt.x * scale, pt.y * scale);
+        }
+      }
+      const pEnd = samplePolyPoint(poly, e);
+      c.lineTo(pEnd.x * scale, pEnd.y * scale);
+    };
+    c.beginPath();
+    if (u1 <= 1 && u0 >= 0) {
+      drawSpan(u0, u1);
+    } else if (u0 < 0) {
+      drawSpan(u0 + 1, 1);
+      drawSpan(0, Math.min(1, u1));
+    } else {
+      drawSpan(u0, 1);
+      drawSpan(0, Math.min(1, u1 - 1));
+    }
+    return true;
+  }
 
   let width = 1060;
   let height = 700;
@@ -1650,10 +1768,8 @@ function initMacExperience() {
   );
 
   const CYCLE_DURATION = 13.2;
-  // Start inside Act 1 so the iconic glowing Apple Logo greets the user immediately
-  let simTime = 1.85;
+  let simTime = 1.9;
   let lastTs = performance.now();
-  let lastPhaseName = "";
 
   function clamp01(v) {
     return v < 0 ? 0 : v > 1 ? 1 : v;
@@ -1664,190 +1780,275 @@ function initMacExperience() {
     return t * t * (3 - 2 * t);
   }
 
-  // ---- ACT 1 RENDERER: ORBITAL ECLIPSE APPLE LOGO ----
-  function drawEclipseApple(c, cx, cy, R, p, vis, palette, isMini) {
-    if (vis <= 0.005) return;
+  function easeInOutCubic(x) {
+    const t = clamp01(x);
+    return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+  }
 
-    // Orbital light rotates smoothly around the apple perimeter across Act 1
-    // p=0: right/bottom-left spark -> p=0.45: top & right bite -> p=0.72: luminous left cheek -> p=1: eclipse out
-    const angle = 0.25 + p * Math.PI * 1.95;
-    const lx = Math.cos(angle);
-    const ly = Math.sin(angle);
+  function getAppleStateAt(tCycle) {
+    let localT = tCycle;
+    if (localT >= 13.0) localT -= CYCLE_DURATION;
+    if (localT < -0.2 || localT > 6.6) return null;
+
+    const drawIn = easeInOutCubic((localT + 0.18) / 1.55);
+    const retractOut = easeInOutCubic((localT - 5.15) / 1.4);
+    if (retractOut >= 0.995) return null;
+
+    const p = clamp01((localT + 0.18) / 6.7);
+    const bodyFillAlpha = smoothstep(0.42, 0.96, drawIn) * (1 - smoothstep(0.05, 0.65, retractOut));
+    const leafVis = smoothstep(0.08, 0.72, drawIn) * (1 - smoothstep(0.45, 0.98, retractOut));
+
+    let arcs;
+    if (drawIn < 0.999) {
+      arcs = [
+        [0.45 - 0.24 * drawIn, 0.45 + 0.26 * drawIn],
+        [0.04 - 0.1 * drawIn, 0.04 + 0.17 * drawIn],
+        [0.84 - 0.13 * drawIn, 0.84 + 0.11 * drawIn],
+      ];
+    } else if (retractOut > 0.001) {
+      const r1 = easeInOutCubic(retractOut);
+      // Starts seamlessly covering [0.12, 0.90] U [0.90, 1.12] == [0, 1] at r1 = 0 with zero pop
+      arcs = [
+        [0.44 - 0.32 * (1 - r1), 0.44 + 0.46 * (1 - r1)],
+        [0.98 - 0.08 * (1 - r1), 0.98 + 0.14 * (1 - r1)],
+      ];
+    } else {
+      arcs = [[0, 1]];
+    }
+
+    const leafStart = retractOut > 0.001 ? 0.55 * retractOut : 0.08 * (1 - drawIn);
+    const leafEnd = retractOut > 0.001 ? 1.0 - 0.35 * retractOut : 0.08 + 0.92 * drawIn;
+
+    return {
+      p,
+      drawIn,
+      retractOut,
+      bodyFillAlpha,
+      leafVis,
+      arcs,
+      leafArc: [leafStart, leafEnd],
+      angle: 0.25 + p * Math.PI * 1.95,
+    };
+  }
+
+  function getFinderStateAt(tCycle) {
+    if (tCycle < 6.38 || tCycle > 13.08) return null;
+
+    const localT = tCycle - 6.38;
+    const p = clamp01(localT / 6.7);
+
+    const smileDraw = easeInOutCubic(localT / 1.15);
+    const eyeDraw = easeInOutCubic((localT - 0.12) / 0.85);
+    const noseDraw = easeInOutCubic((localT - 0.18) / 1.75);
+
+    const noseRetract = easeInOutCubic((localT - 5.15) / 1.05);
+    const eyeRetract = easeInOutCubic((localT - 5.1) / 0.85);
+    const smileRetract = easeInOutCubic((localT - 5.5) / 1.15);
+
+    const noseU0 = noseRetract * 0.88;
+    const noseU1 = Math.min(1, noseDraw * 1.0);
+    const smileU0 = smileRetract * 0.48;
+    const smileU1 = Math.min(1, smileDraw * (1 - smileRetract * 0.42));
+    const eyeScale = clamp01(eyeDraw) * (1 - clamp01(eyeRetract));
+    const volumeAlpha = smoothstep(0.35, 0.85, noseDraw) * (1 - smoothstep(0.0, 0.65, noseRetract));
+
+    return {
+      p,
+      localT,
+      lightSide: Math.cos(p * Math.PI),
+      noseU0,
+      noseU1,
+      smileU0,
+      smileU1,
+      eyeScale,
+      volumeAlpha,
+      noseDraw,
+      noseRetract,
+    };
+  }
+
+  function drawAppleTrimChannel(c, state, strokeStyle, lineWidth, shadowColor, shadowBlur) {
+    if (!state) return;
+    c.save();
+    c.lineCap = "round";
+    c.lineJoin = "round";
+    c.strokeStyle = strokeStyle;
+    c.lineWidth = lineWidth;
+    if (shadowBlur > 0) {
+      c.shadowColor = shadowColor;
+      c.shadowBlur = shadowBlur;
+    }
+    for (let i = 0; i < state.arcs.length; i++) {
+      const [u0, u1] = state.arcs[i];
+      if (traceTrimmedPoly(c, APPLE_BODY_POLY, u0, u1, 1)) {
+        c.stroke();
+      }
+    }
+    if (state.leafVis > 0.01) {
+      const [l0, l1] = state.leafArc;
+      if (traceTrimmedPoly(c, APPLE_LEAF_POLY, l0, l1, 1)) {
+        c.stroke();
+      }
+    }
+    c.restore();
+  }
+
+  function renderAppleAct(c, cx, cy, R, tCycle, palette, isMini) {
+    const stNow = getAppleStateAt(tCycle);
+    const dtWarp = 0.072;
+    const stWarm = getAppleStateAt((tCycle + dtWarp + CYCLE_DURATION) % CYCLE_DURATION);
+    const stCool = getAppleStateAt((tCycle - dtWarp + CYCLE_DURATION) % CYCLE_DURATION);
+    if (!stNow && !stWarm && !stCool) return;
+
+    const ref = stNow || stWarm || stCool;
+    const lx = Math.cos(ref.angle);
+    const ly = Math.sin(ref.angle);
     const scale = R / 470;
+    const vis = stNow ? Math.min(1, stNow.drawIn) * (1 - stNow.retractOut) : 0.25;
 
     c.save();
     c.translate(cx, cy);
-    c.globalAlpha = vis;
 
-    // 1. Soft directional outer halo (strongest along the lit cheek, like Backdrop frames 5–7)
-    if (!isMini) {
-      const hx = lx * R * 0.44;
-      const hy = ly * R * 0.36;
-      const haloGrad = c.createRadialGradient(hx, hy, R * 0.12, hx, hy, R * 1.48);
+    if (!isMini && stNow && stNow.bodyFillAlpha > 0.02) {
+      const hx = lx * R * 0.42;
+      const hy = ly * R * 0.34;
+      const haloGrad = c.createRadialGradient(hx, hy, R * 0.12, hx, hy, R * 1.42);
       haloGrad.addColorStop(0, palette.aura);
-      haloGrad.addColorStop(0.42, "rgba(255, 255, 255, 0.08)");
+      haloGrad.addColorStop(0.45, "rgba(255, 255, 255, 0.05)");
       haloGrad.addColorStop(1, "rgba(0, 0, 0, 0)");
+      c.save();
+      c.globalAlpha = stNow.bodyFillAlpha;
       c.fillStyle = haloGrad;
       c.beginPath();
-      c.arc(hx, hy, R * 1.48, 0, Math.PI * 2);
+      c.arc(hx, hy, R * 1.42, 0, Math.PI * 2);
       c.fill();
+      c.restore();
     }
 
-    // Transform into Apple SVG path coordinate space centered on (407, 515)
     c.save();
     c.scale(scale, scale);
     c.translate(-407, -515);
 
-    // Directional linear gradient spanning across the Apple silhouette along orbital light vector
     const gSpan = 560;
     const gStartX = 407 - lx * gSpan;
     const gStartY = 515 - ly * gSpan;
     const gEndX = 407 + lx * gSpan;
     const gEndY = 515 + ly * gSpan;
 
-    // During reveal/fade, narrow the lit arc so it emerges & recedes like an eclipse
-    const arcTightness = 0.14 + 0.86 * vis;
-
     const makeRimGrad = (alphaPeak, alphaMid, alphaOpposite) => {
       const g = c.createLinearGradient(gStartX, gStartY, gEndX, gEndY);
-      g.addColorStop(0, `rgba(${palette.rimRgb}, ${alphaOpposite * arcTightness})`);
-      g.addColorStop(0.32, `rgba(${palette.rimRgb}, 0.02)`);
-      g.addColorStop(0.66, `rgba(${palette.rimRgb}, ${alphaMid * arcTightness})`);
+      g.addColorStop(0, `rgba(${palette.rimRgb}, ${alphaOpposite})`);
+      g.addColorStop(0.32, `rgba(${palette.rimRgb}, 0.04)`);
+      g.addColorStop(0.66, `rgba(${palette.rimRgb}, ${alphaMid})`);
       g.addColorStop(1, `rgba(255, 255, 255, ${alphaPeak})`);
       return g;
     };
 
-    // 2. Feathered outer bloom around the Apple silhouette
-    c.save();
-    c.strokeStyle = makeRimGrad(0.58, 0.22, 0.14);
-    c.lineWidth = 42;
-    c.lineJoin = "round";
-    c.shadowColor = `rgba(${palette.rimRgb}, 0.85)`;
-    c.shadowBlur = isMini ? 8 : 34 * scale * 4;
-    c.stroke(APPLE_BODY_PATH);
-    c.stroke(APPLE_LEAF_PATH);
-    c.restore();
+    if (stNow && stNow.bodyFillAlpha > 0.01) {
+      const renderClippedPart = (path, alphaMult) => {
+        c.save();
+        c.globalAlpha = stNow.bodyFillAlpha * alphaMult;
+        c.clip(path);
+        const coreGrad = c.createLinearGradient(0, 0, 0, 1000);
+        coreGrad.addColorStop(0, palette.coreFillTop);
+        coreGrad.addColorStop(1, palette.coreFillBottom);
+        c.fillStyle = coreGrad;
+        c.fillRect(-100, -100, 1020, 1200);
 
-    // 3. RGB Timewarp Chromatic Dispersion Fringe (warm amber lag + cool blue-violet lead)
-    const warpPx = (isMini ? 7 : 12) * (0.65 + 0.55 * (1 - vis));
-    const drawChromatic = (ox, oy, color) => {
-      c.save();
-      c.translate(ox, oy);
-      c.globalCompositeOperation = "lighter";
-      c.strokeStyle = color;
-      c.lineWidth = 18;
-      c.shadowColor = color;
-      c.shadowBlur = isMini ? 4 : 18;
-      c.stroke(APPLE_BODY_PATH);
-      c.stroke(APPLE_LEAF_PATH);
-      c.restore();
-    };
-    drawChromatic(lx * warpPx + 4, ly * warpPx + 3, palette.rgbWarm);
-    drawChromatic(-lx * warpPx - 3, -ly * warpPx - 2, palette.rgbCool);
+        const innerGrad = c.createLinearGradient(gStartX, gStartY, gEndX, gEndY);
+        innerGrad.addColorStop(0, `rgba(${palette.rimRgb}, 0.16)`);
+        innerGrad.addColorStop(0.26, "rgba(0, 0, 0, 0)");
+        innerGrad.addColorStop(0.68, "rgba(0, 0, 0, 0)");
+        innerGrad.addColorStop(0.92, `rgba(${palette.rimRgb}, 0.26)`);
+        innerGrad.addColorStop(1, "rgba(255, 255, 255, 0.44)");
+        c.fillStyle = innerGrad;
+        c.fillRect(-100, -100, 1020, 1200);
 
-    // 4. Translucent Theme-Harmonized Smoked Glass Core + Soft Inward Rim Light Bleed
-    const renderClippedPart = (path) => {
-      c.save();
-      c.clip(path);
-      const coreGrad = c.createLinearGradient(0, 0, 0, 1000);
-      coreGrad.addColorStop(0, palette.coreFillTop);
-      coreGrad.addColorStop(1, palette.coreFillBottom);
-      c.fillStyle = coreGrad;
-      c.fillRect(-100, -100, 1020, 1200);
-
-      // Soft inner light gradient bleeding inward from the lit rim (gives 3D sculpted glass volume)
-      const innerGrad = c.createLinearGradient(gStartX, gStartY, gEndX, gEndY);
-      innerGrad.addColorStop(0, `rgba(${palette.rimRgb}, ${0.18 * arcTightness})`);
-      innerGrad.addColorStop(0.24, "rgba(0, 0, 0, 0)");
-      innerGrad.addColorStop(0.68, "rgba(0, 0, 0, 0)");
-      innerGrad.addColorStop(0.92, `rgba(${palette.rimRgb}, ${0.28 * arcTightness})`);
-      innerGrad.addColorStop(1, `rgba(255, 255, 255, ${0.48 * arcTightness})`);
-      c.fillStyle = innerGrad;
-      c.fillRect(-100, -100, 1020, 1200);
-
-      // Secondary luminous rim glow specifically hugging the iconic Apple bite curve
-      const biteGlow = c.createRadialGradient(690, 520, 10, 690, 520, 220);
-      const biteStrength = (0.3 + 0.24 * Math.sin(p * Math.PI * 1.4)) * vis;
-      biteGlow.addColorStop(0, `rgba(255, 255, 255, ${biteStrength})`);
-      biteGlow.addColorStop(0.5, `rgba(${palette.rimRgb}, ${biteStrength * 0.32})`);
-      biteGlow.addColorStop(1, "rgba(0, 0, 0, 0)");
-      c.fillStyle = biteGlow;
-      c.fillRect(-100, -100, 1020, 1200);
-      c.restore();
-    };
-    renderClippedPart(APPLE_BODY_PATH);
-    renderClippedPart(APPLE_LEAF_PATH);
-
-    // 5. Razor-crisp Specular Luminous Edge Stroke
-    c.save();
-    c.strokeStyle = makeRimGrad(0.98, 0.45, 0.28);
-    c.lineWidth = isMini ? 22 : 14;
-    c.lineJoin = "round";
-    c.shadowColor = palette.coreTint;
-    c.shadowBlur = isMini ? 4 : 14;
-    c.stroke(APPLE_BODY_PATH);
-    c.stroke(APPLE_LEAF_PATH);
-    c.restore();
-
-    // Subtle warm amber chromatic spark on emergence/fade (seen in Frame 1 of Backdrop video)
-    const edgeSpark = Math.sin(p * Math.PI) < 0.48 ? (1 - Math.sin(p * Math.PI) / 0.48) : 0;
-    if (edgeSpark > 0.02) {
-      c.save();
-      c.globalCompositeOperation = "lighter";
-      const spGrad = c.createRadialGradient(255, 955, 0, 255, 955, 165);
-      spGrad.addColorStop(0, palette.ember);
-      spGrad.addColorStop(0.45, palette.rgbWarm);
-      spGrad.addColorStop(1, "rgba(255, 120, 50, 0)");
-      c.globalAlpha = edgeSpark * 0.85;
-      c.fillStyle = spGrad;
-      c.beginPath();
-      c.arc(255, 955, 165, 0, Math.PI * 2);
-      c.fill();
-      c.restore();
+        const biteGlow = c.createRadialGradient(690, 520, 10, 690, 520, 220);
+        const biteStrength = 0.28 + 0.22 * Math.sin(stNow.p * Math.PI * 1.4);
+        biteGlow.addColorStop(0, `rgba(255, 255, 255, ${biteStrength})`);
+        biteGlow.addColorStop(0.5, `rgba(${palette.rimRgb}, ${biteStrength * 0.32})`);
+        biteGlow.addColorStop(1, "rgba(0, 0, 0, 0)");
+        c.fillStyle = biteGlow;
+        c.fillRect(-100, -100, 1020, 1200);
+        c.restore();
+      };
+      renderClippedPart(APPLE_BODY_PATH, 1);
+      if (stNow.leafVis > 0.05) renderClippedPart(APPLE_LEAF_PATH, stNow.leafVis);
     }
 
-    c.restore(); // end SVG space
-    c.restore(); // end center translate
+    if (stNow) {
+      drawAppleTrimChannel(
+        c,
+        stNow,
+        makeRimGrad(0.56, 0.22, 0.14),
+        42,
+        `rgba(${palette.rimRgb}, 0.85)`,
+        isMini ? 7 : 34 * scale * 4
+      );
+    }
+
+    // True temporal RGB Timewarp passes (warm leads on draw-in, cool trails on retract-out)
+    c.save();
+    c.globalCompositeOperation = "lighter";
+    if (stWarm) {
+      c.save();
+      c.translate(lx * 4 + 3, ly * 4 + 2);
+      drawAppleTrimChannel(
+        c,
+        stWarm,
+        palette.rgbWarm,
+        isMini ? 22 : 18,
+        palette.rgbWarm,
+        isMini ? 4 : 18
+      );
+      c.restore();
+    }
+    if (stCool) {
+      c.save();
+      c.translate(-lx * 4 - 3, -ly * 4 - 2);
+      drawAppleTrimChannel(
+        c,
+        stCool,
+        palette.rgbCool,
+        isMini ? 22 : 18,
+        palette.rgbCool,
+        isMini ? 4 : 18
+      );
+      c.restore();
+    }
+    c.restore();
+
+    if (stNow) {
+      drawAppleTrimChannel(
+        c,
+        stNow,
+        makeRimGrad(0.98, 0.48 + 0.16 * vis, 0.3),
+        isMini ? 22 : 14,
+        palette.coreTint,
+        isMini ? 4 : 14
+      );
+    }
+
+    c.restore();
+    c.restore();
   }
 
-  // ---- ACT 2 RENDERER: ORBITAL-LIT FINDER FACE WITH SPLIT-CHIN DIVIDER ----
-  function traceFinderUpperNose(c, R) {
-    c.beginPath();
-    c.moveTo(0.125 * R, -0.62 * R);
-    c.bezierCurveTo(-0.025 * R, -0.35 * R, -0.105 * R, -0.09 * R, -0.08 * R, 0.1 * R);
-    c.quadraticCurveTo(-0.075 * R, 0.16 * R, -0.015 * R, 0.165 * R);
-    c.lineTo(0.135 * R, 0.165 * R);
-    c.quadraticCurveTo(0.165 * R, 0.165 * R, 0.165 * R, 0.2 * R);
-    c.lineTo(0.165 * R, 0.415 * R);
-  }
-
-  // Lower chin continuation seen in Backdrop Frames 11–15 (runs cleanly through smile toward chin)
-  function traceFinderChinLine(c, R) {
-    c.beginPath();
-    c.moveTo(0.165 * R, 0.405 * R);
-    c.quadraticCurveTo(0.175 * R, 0.62 * R, 0.215 * R, 0.84 * R);
-  }
-
-  function traceFinderSmile(c, R) {
-    c.beginPath();
-    c.moveTo(-0.43 * R, 0.285 * R);
-    c.bezierCurveTo(-0.22 * R, 0.61 * R, 0.22 * R, 0.61 * R, 0.43 * R, 0.285 * R);
-  }
-
-  function drawFinderEye(c, ex, ey, R, lightSide, intensity, palette) {
-    // lightSide sweeps smoothly from +1 (right-edge lit, Frames 10-11) to -1 (left-edge lit, Frames 13-15)
+  function drawFinderEye(c, ex, ey, R, lightSide, eyeScale, palette) {
+    if (eyeScale <= 0.01) return;
     const ew = 0.135 * R;
-    const eh = 0.195 * R;
+    const eh = 0.195 * R * (0.22 + 0.78 * eyeScale);
     const dir = lightSide >= 0 ? 1 : -1;
     const edgeX = ex + dir * ew * 0.34;
     const tailX = ex - dir * ew * 0.92;
 
     c.save();
+    c.globalAlpha = eyeScale;
     const grad = c.createLinearGradient(tailX, ey, edgeX + dir * 0.02 * R, ey);
     grad.addColorStop(0, `rgba(${palette.rimRgb}, 0)`);
-    grad.addColorStop(0.44, `rgba(${palette.rimRgb}, ${0.09 * intensity})`);
-    grad.addColorStop(0.8, `rgba(${palette.rimRgb}, ${0.5 * intensity})`);
-    grad.addColorStop(1, `rgba(255, 255, 255, ${0.95 * intensity})`);
+    grad.addColorStop(0.44, `rgba(${palette.rimRgb}, 0.09)`);
+    grad.addColorStop(0.8, `rgba(${palette.rimRgb}, 0.5)`);
+    grad.addColorStop(1, "rgba(255, 255, 255, 0.95)");
 
     c.beginPath();
     if (dir > 0) {
@@ -1867,36 +2068,56 @@ function initMacExperience() {
     c.fillStyle = grad;
     c.fill();
 
-    // Crisp luminous vertical specular rim on the lit side of the eye
     c.beginPath();
     c.moveTo(edgeX + dir * 0.01 * R, ey - eh * 0.42);
     c.lineTo(edgeX + dir * 0.01 * R, ey + eh * 0.42);
     c.lineCap = "round";
     c.lineWidth = Math.max(1.1, 0.025 * R);
-    c.strokeStyle = `rgba(255, 255, 255, ${Math.min(1, 0.92 * intensity)})`;
+    c.strokeStyle = "rgba(255, 255, 255, 0.94)";
     c.shadowColor = `rgba(${palette.rimRgb}, 0.88)`;
     c.shadowBlur = 0.13 * R;
     c.stroke();
     c.restore();
   }
 
-  function drawEclipseFinder(c, cx, cy, R, p, vis, palette, isMini) {
-    if (vis <= 0.005) return;
+  function drawFinderTrimChannel(c, st, R, strokeStyle, lineWidth, shadowColor, shadowBlur) {
+    if (!st) return;
+    c.save();
+    c.lineCap = "round";
+    c.lineJoin = "round";
+    c.strokeStyle = strokeStyle;
+    c.lineWidth = lineWidth;
+    if (shadowBlur > 0) {
+      c.shadowColor = shadowColor;
+      c.shadowBlur = shadowBlur;
+    }
+    if (traceTrimmedPoly(c, FINDER_NOSE_FULL_POLY, st.noseU0, st.noseU1, R)) {
+      c.stroke();
+    }
+    if (traceTrimmedPoly(c, FINDER_SMILE_POLY, st.smileU0, st.smileU1, R)) {
+      c.stroke();
+    }
+    c.restore();
+  }
 
-    // Light sweeps smoothly from right (+1) to left (-1) across Act 2 (Frames 10 → 16)
-    const lightSide = Math.cos(p * Math.PI);
-    const chinReveal = smoothstep(0.08, 0.34, p) * smoothstep(1.0, 0.8, p);
-    const intensity = vis * (0.94 + 0.06 * Math.sin(p * Math.PI * 2));
+  function renderFinderAct(c, cx, cy, R, tCycle, palette, isMini) {
+    const stNow = getFinderStateAt(tCycle);
+    const dtWarp = 0.075;
+    const stWarm = getFinderStateAt((tCycle + dtWarp + CYCLE_DURATION) % CYCLE_DURATION);
+    const stCool = getFinderStateAt((tCycle - dtWarp + CYCLE_DURATION) % CYCLE_DURATION);
+    if (!stNow && !stWarm && !stCool) return;
+
+    const ref = stNow || stWarm || stCool;
 
     c.save();
     c.translate(cx, cy);
-    c.globalAlpha = vis;
 
-    // 1. Subtle atmospheric aura
-    if (!isMini) {
-      const auraR = R * 1.48;
+    if (!isMini && stNow && stNow.volumeAlpha > 0.02) {
+      c.save();
+      c.globalAlpha = stNow.volumeAlpha;
+      const auraR = R * 1.44;
       const auraGrad = c.createRadialGradient(
-        lightSide * 0.12 * R,
+        ref.lightSide * 0.12 * R,
         0.08 * R,
         0.06 * R,
         0,
@@ -1904,180 +2125,147 @@ function initMacExperience() {
         auraR
       );
       auraGrad.addColorStop(0, palette.aura);
-      auraGrad.addColorStop(0.5, "rgba(255, 255, 255, 0.03)");
+      auraGrad.addColorStop(0.5, "rgba(255, 255, 255, 0.025)");
       auraGrad.addColorStop(1, "rgba(0, 0, 0, 0)");
       c.fillStyle = auraGrad;
       c.beginPath();
       c.arc(0, 0.08 * R, auraR, 0, Math.PI * 2);
       c.fill();
+      c.restore();
     }
 
-    // 2. RGB Timewarp Chromatic Dispersion Passes
-    const warp = (isMini ? 0.018 : 0.022) * R;
-    const drawFinderChromatic = (dx, dy, color) => {
+    if (stNow && stNow.volumeAlpha > 0.01) {
       c.save();
-      c.translate(dx, dy);
-      c.globalCompositeOperation = "lighter";
-      c.strokeStyle = color;
+      c.globalAlpha = stNow.volumeAlpha;
+
+      c.beginPath();
+      c.moveTo(0.125 * R, -0.62 * R);
+      c.bezierCurveTo(-0.025 * R, -0.35 * R, -0.105 * R, -0.09 * R, -0.08 * R, 0.1 * R);
+      c.quadraticCurveTo(-0.075 * R, 0.16 * R, -0.015 * R, 0.165 * R);
+      c.lineTo(0.135 * R, 0.165 * R);
+      c.quadraticCurveTo(0.165 * R, 0.165 * R, 0.165 * R, 0.2 * R);
+      c.lineTo(0.165 * R, 0.415 * R);
+      c.lineTo(-0.16 * R, 0.415 * R);
+      c.bezierCurveTo(-0.24 * R, 0.12 * R, -0.19 * R, -0.28 * R, 0.125 * R, -0.62 * R);
+      c.closePath();
+      const bevelGrad = c.createLinearGradient(-0.22 * R, -0.04 * R, 0.18 * R, 0.1 * R);
+      bevelGrad.addColorStop(0, `rgba(${palette.rimRgb}, 0)`);
+      bevelGrad.addColorStop(0.58, `rgba(${palette.rimRgb}, 0.12)`);
+      bevelGrad.addColorStop(0.86, `rgba(${palette.rimRgb}, 0.28)`);
+      bevelGrad.addColorStop(1, "rgba(255, 255, 255, 0.42)");
+      c.fillStyle = bevelGrad;
+      c.fill();
+
+      c.beginPath();
+      c.moveTo(-0.43 * R, 0.285 * R);
+      c.bezierCurveTo(-0.22 * R, 0.61 * R, 0.22 * R, 0.61 * R, 0.43 * R, 0.285 * R);
+      c.bezierCurveTo(0.22 * R, 0.73 * R, -0.22 * R, 0.73 * R, -0.43 * R, 0.285 * R);
+      c.closePath();
+      const smileVeil = c.createLinearGradient(0, 0.36 * R, 0, 0.72 * R);
+      smileVeil.addColorStop(0, `rgba(${palette.rimRgb}, 0.24)`);
+      smileVeil.addColorStop(0.5, `rgba(${palette.rimRgb}, 0.09)`);
+      smileVeil.addColorStop(1, `rgba(${palette.rimRgb}, 0)`);
+      c.fillStyle = smileVeil;
+      c.fill();
+      c.restore();
+    }
+
+    if (stNow && stNow.eyeScale > 0.01) {
+      drawFinderEye(c, -0.34 * R, -0.09 * R, R, stNow.lightSide, stNow.eyeScale, palette);
+      drawFinderEye(c, 0.34 * R, -0.09 * R, R, stNow.lightSide, stNow.eyeScale, palette);
+    }
+
+    c.save();
+    c.globalCompositeOperation = "lighter";
+    if (stWarm) {
+      c.save();
+      c.translate(ref.lightSide * 0.01 * R + 0.008 * R, 0.006 * R);
+      drawFinderTrimChannel(c, stWarm, R, palette.rgbWarm, Math.max(1.1, 0.03 * R), palette.rgbWarm, 0.14 * R);
+      c.restore();
+    }
+    if (stCool) {
+      c.save();
+      c.translate(-ref.lightSide * 0.01 * R - 0.008 * R, -0.006 * R);
+      drawFinderTrimChannel(c, stCool, R, palette.rgbCool, Math.max(1.1, 0.03 * R), palette.rgbCool, 0.14 * R);
+      c.restore();
+    }
+    c.restore();
+
+    if (stNow) {
+      drawFinderTrimChannel(
+        c,
+        stNow,
+        R,
+        `rgba(${palette.rimRgb}, 0.26)`,
+        Math.max(1.4, 0.042 * R),
+        `rgba(${palette.rimRgb}, 0.85)`,
+        0.2 * R
+      );
+
+      const noseGrad = c.createLinearGradient(0, -0.62 * R, 0, 0.84 * R);
+      const peakStop = clamp01(0.24 + 0.42 * stNow.p);
+      noseGrad.addColorStop(0, `rgba(${palette.rimRgb}, 0.05)`);
+      noseGrad.addColorStop(Math.max(0.05, peakStop - 0.18), `rgba(${palette.rimRgb}, 0.72)`);
+      noseGrad.addColorStop(peakStop, palette.coreTint);
+      noseGrad.addColorStop(Math.min(0.84, peakStop + 0.24), "rgba(255, 255, 255, 0.86)");
+      noseGrad.addColorStop(1, `rgba(${palette.rimRgb}, 0)`);
+
+      c.save();
       c.lineCap = "round";
       c.lineJoin = "round";
-      c.shadowColor = color;
-      c.shadowBlur = 0.14 * R;
+      if (traceTrimmedPoly(c, FINDER_NOSE_FULL_POLY, stNow.noseU0, stNow.noseU1, R)) {
+        c.lineWidth = Math.max(1.1, 0.023 * R);
+        c.strokeStyle = noseGrad;
+        c.shadowColor = palette.coreTint;
+        c.shadowBlur = 0.09 * R;
+        c.stroke();
+      }
 
-      traceFinderUpperNose(c, R);
-      c.lineWidth = Math.max(1.0, 0.028 * R);
-      c.stroke();
+      const smileGrad = c.createLinearGradient(-0.44 * R, 0.46 * R, 0.44 * R, 0.46 * R);
+      const smilePeak = clamp01(0.5 + 0.18 * stNow.lightSide);
+      smileGrad.addColorStop(0, `rgba(${palette.rimRgb}, 0)`);
+      smileGrad.addColorStop(0.2, `rgba(${palette.rimRgb}, 0.58)`);
+      smileGrad.addColorStop(smilePeak, palette.coreTint);
+      smileGrad.addColorStop(0.8, `rgba(${palette.rimRgb}, 0.58)`);
+      smileGrad.addColorStop(1, `rgba(${palette.rimRgb}, 0)`);
 
-      traceFinderSmile(c, R);
-      c.lineWidth = Math.max(1.0, 0.024 * R);
-      c.stroke();
-
-      if (chinReveal > 0.04) {
-        c.globalAlpha = chinReveal * 0.6;
-        traceFinderChinLine(c, R);
-        c.lineWidth = Math.max(0.9, 0.02 * R);
+      if (traceTrimmedPoly(c, FINDER_SMILE_POLY, stNow.smileU0, stNow.smileU1, R)) {
+        c.lineWidth = Math.max(1.1, 0.024 * R);
+        c.strokeStyle = smileGrad;
+        c.shadowColor = `rgba(${palette.rimRgb}, 0.9)`;
+        c.shadowBlur = 0.16 * R;
         c.stroke();
       }
       c.restore();
-    };
-    drawFinderChromatic(lightSide * warp + 0.01 * R, 0.008 * R, palette.rgbWarm);
-    drawFinderChromatic(-lightSide * warp - 0.01 * R, -0.006 * R, palette.rgbCool);
 
-    // 3. Sculpted Eyes (lit edge flips smoothly right -> left across Act 2)
-    drawFinderEye(c, -0.34 * R, -0.09 * R, R, lightSide, intensity, palette);
-    drawFinderEye(c, 0.34 * R, -0.09 * R, R, lightSide, intensity, palette);
-
-    // 4. Sculpted 3D Nose Bevel Volume
-    c.save();
-    c.beginPath();
-    c.moveTo(0.125 * R, -0.62 * R);
-    c.bezierCurveTo(-0.025 * R, -0.35 * R, -0.105 * R, -0.09 * R, -0.08 * R, 0.1 * R);
-    c.quadraticCurveTo(-0.075 * R, 0.16 * R, -0.015 * R, 0.165 * R);
-    c.lineTo(0.135 * R, 0.165 * R);
-    c.quadraticCurveTo(0.165 * R, 0.165 * R, 0.165 * R, 0.2 * R);
-    c.lineTo(0.165 * R, 0.415 * R);
-    c.lineTo(-0.16 * R, 0.415 * R);
-    c.bezierCurveTo(-0.24 * R, 0.12 * R, -0.19 * R, -0.28 * R, 0.125 * R, -0.62 * R);
-    c.closePath();
-    const bevelGrad = c.createLinearGradient(-0.22 * R, -0.04 * R, 0.18 * R, 0.1 * R);
-    bevelGrad.addColorStop(0, `rgba(${palette.rimRgb}, 0)`);
-    bevelGrad.addColorStop(0.58, `rgba(${palette.rimRgb}, ${0.12 * intensity})`);
-    bevelGrad.addColorStop(0.86, `rgba(${palette.rimRgb}, ${0.28 * intensity})`);
-    bevelGrad.addColorStop(1, `rgba(255, 255, 255, ${0.42 * intensity})`);
-    c.fillStyle = bevelGrad;
-    c.fill();
-    c.restore();
-
-    // 5. Crisp Luminous Nose Rim + Traveling Highlight
-    c.save();
-    const noseGrad = c.createLinearGradient(0, -0.62 * R, 0, 0.44 * R);
-    const peakStop = clamp01(0.28 + 0.46 * p);
-    noseGrad.addColorStop(0, `rgba(${palette.rimRgb}, 0.06)`);
-    noseGrad.addColorStop(Math.max(0.04, peakStop - 0.24), `rgba(${palette.rimRgb}, ${0.68 * intensity})`);
-    noseGrad.addColorStop(peakStop, palette.coreTint);
-    noseGrad.addColorStop(Math.min(0.96, peakStop + 0.24), `rgba(255, 255, 255, ${0.88 * intensity})`);
-    noseGrad.addColorStop(1, `rgba(${palette.rimRgb}, ${0.92 * intensity})`);
-
-    traceFinderUpperNose(c, R);
-    c.lineCap = "round";
-    c.lineJoin = "round";
-    c.lineWidth = Math.max(1.4, 0.042 * R);
-    c.strokeStyle = `rgba(${palette.rimRgb}, ${0.28 * intensity})`;
-    c.shadowColor = `rgba(${palette.rimRgb}, 0.85)`;
-    c.shadowBlur = 0.2 * R;
-    c.stroke();
-
-    traceFinderUpperNose(c, R);
-    c.lineWidth = Math.max(1.1, 0.023 * R);
-    c.strokeStyle = noseGrad;
-    c.shadowColor = palette.coreTint;
-    c.shadowBlur = 0.09 * R;
-    c.stroke();
-
-    // Lower split-chin continuation (Backdrop Frames 11–15)
-    if (chinReveal > 0.01) {
-      const chinGrad = c.createLinearGradient(0.165 * R, 0.4 * R, 0.215 * R, 0.84 * R);
-      chinGrad.addColorStop(0, `rgba(255, 255, 255, ${0.72 * chinReveal * intensity})`);
-      chinGrad.addColorStop(0.55, `rgba(${palette.rimRgb}, ${0.46 * chinReveal * intensity})`);
-      chinGrad.addColorStop(1, `rgba(${palette.rimRgb}, 0)`);
-
-      traceFinderChinLine(c, R);
-      c.lineCap = "round";
-      c.lineWidth = Math.max(1.0, 0.02 * R);
-      c.strokeStyle = chinGrad;
-      c.shadowColor = `rgba(${palette.rimRgb}, 0.76)`;
-      c.shadowBlur = 0.12 * R;
-      c.stroke();
+      if (stNow.noseDraw > 0.05 && stNow.noseDraw < 0.94) {
+        const tipPt = samplePolyPoint(FINDER_NOSE_FULL_POLY, stNow.noseU1);
+        const tipR = 0.14 * R;
+        c.save();
+        c.globalCompositeOperation = "lighter";
+        const tipGrad = c.createRadialGradient(tipPt.x * R, tipPt.y * R, 0, tipPt.x * R, tipPt.y * R, tipR);
+        tipGrad.addColorStop(0, palette.ember);
+        tipGrad.addColorStop(0.45, palette.rgbWarm);
+        tipGrad.addColorStop(1, "rgba(255, 130, 50, 0)");
+        c.fillStyle = tipGrad;
+        c.beginPath();
+        c.arc(tipPt.x * R, tipPt.y * R, tipR, 0, Math.PI * 2);
+        c.fill();
+        c.restore();
+      }
     }
-
-    // Signature warm amber ember at the bottom-right nose step (brightest on Frame 10 emergence)
-    const emberBoost = 0.65 + 0.55 * (1 - smoothstep(0.05, 0.55, p));
-    const emberR = 0.13 * R * emberBoost;
-    const emberGrad = c.createRadialGradient(0.165 * R, 0.405 * R, 0, 0.165 * R, 0.405 * R, emberR);
-    emberGrad.addColorStop(0, palette.ember);
-    emberGrad.addColorStop(0.45, palette.rgbWarm);
-    emberGrad.addColorStop(1, "rgba(255, 140, 60, 0)");
-    c.globalCompositeOperation = "lighter";
-    c.fillStyle = emberGrad;
-    c.beginPath();
-    c.arc(0.165 * R, 0.405 * R, emberR, 0, Math.PI * 2);
-    c.fill();
-    c.restore();
-
-    // 6. Sculpted Crescent Smile + Soft Downward Volumetric Glow Veil
-    c.save();
-    c.beginPath();
-    c.moveTo(-0.43 * R, 0.285 * R);
-    c.bezierCurveTo(-0.22 * R, 0.61 * R, 0.22 * R, 0.61 * R, 0.43 * R, 0.285 * R);
-    c.bezierCurveTo(0.22 * R, 0.73 * R, -0.22 * R, 0.73 * R, -0.43 * R, 0.285 * R);
-    c.closePath();
-    const smileVeil = c.createLinearGradient(0, 0.36 * R, 0, 0.72 * R);
-    smileVeil.addColorStop(0, `rgba(${palette.rimRgb}, ${0.26 * intensity})`);
-    smileVeil.addColorStop(0.5, `rgba(${palette.rimRgb}, ${0.1 * intensity})`);
-    smileVeil.addColorStop(1, `rgba(${palette.rimRgb}, 0)`);
-    c.fillStyle = smileVeil;
-    c.fill();
-
-    const smileStroke = c.createLinearGradient(-0.44 * R, 0.46 * R, 0.44 * R, 0.46 * R);
-    const smilePeak = clamp01(0.5 + 0.18 * lightSide);
-    smileStroke.addColorStop(0, `rgba(${palette.rimRgb}, 0)`);
-    smileStroke.addColorStop(0.2, `rgba(${palette.rimRgb}, ${0.58 * intensity})`);
-    smileStroke.addColorStop(smilePeak, palette.coreTint);
-    smileStroke.addColorStop(0.8, `rgba(${palette.rimRgb}, ${0.58 * intensity})`);
-    smileStroke.addColorStop(1, `rgba(${palette.rimRgb}, 0)`);
-
-    traceFinderSmile(c, R);
-    c.lineCap = "round";
-    c.lineWidth = Math.max(1.1, 0.024 * R);
-    c.strokeStyle = smileStroke;
-    c.shadowColor = `rgba(${palette.rimRgb}, 0.9)`;
-    c.shadowBlur = 0.16 * R;
-    c.stroke();
-    c.restore();
 
     c.restore();
   }
 
-  // Unified 13.2s Backdrop Timeline Renderer (Apple Logo ↔ Finder Face)
   function drawBackdropSequence(c, cx, cy, R, timeSec, palette, isMini = false) {
     const tCycle = ((timeSec % CYCLE_DURATION) + CYCLE_DURATION) % CYCLE_DURATION;
-
-    if (tCycle < 6.2) {
-      // Act 1: Bitten Apple Logo
-      const p = tCycle / 6.2;
-      const vis = smoothstep(0.0, 0.17, p) * smoothstep(1.0, 0.81, p);
-      drawEclipseApple(c, cx, cy, R, p, vis, palette, isMini);
-      return "Apple Logo";
-    }
-    if (tCycle >= 6.7 && tCycle < 12.7) {
-      // Act 2: Sculpted Finder Face
-      const p = (tCycle - 6.7) / 6.0;
-      const vis = smoothstep(0.0, 0.16, p) * smoothstep(1.0, 0.82, p);
-      drawEclipseFinder(c, cx, cy, R, p, vis, palette, isMini);
-      return "Finder";
-    }
-    return tCycle < 6.7 ? "Apple Logo" : "Finder";
+    renderAppleAct(c, cx, cy, R, tCycle, palette, isMini);
+    renderFinderAct(c, cx, cy, R, tCycle, palette, isMini);
   }
+
+  const phaseLabelEl = document.getElementById("sidebar-logo-phase");
+  let lastPhaseName = "";
 
   function frame(now) {
     const dt = Math.min(0.05, Math.max(0, (now - lastTs) / 1000));
@@ -2088,14 +2276,20 @@ function initMacExperience() {
         simTime += dt;
       }
 
-      // Smooth damped pointer parallax
       mouseX += (targetMouseX - mouseX) * 0.06;
       mouseY += (targetMouseY - mouseY) * 0.06;
 
       const palette = getMacThemeMeta(currentTheme);
-      let activePhase = "Apple Logo";
 
-      // 1. Render Borderless Sidebar Dynamic Logo (directly above Settings)
+      if (phaseLabelEl) {
+        const tCycle = ((simTime % CYCLE_DURATION) + CYCLE_DURATION) % CYCLE_DURATION;
+        const activePhase = tCycle < 6.45 || tCycle >= 13.0 ? "Apple Logo" : "Finder";
+        if (activePhase !== lastPhaseName) {
+          lastPhaseName = activePhase;
+          phaseLabelEl.textContent = activePhase;
+        }
+      }
+
       if (sidebarCtx && sidebarCanvas) {
         sidebarCtx.save();
         sidebarCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -2113,7 +2307,6 @@ function initMacExperience() {
         sidebarCtx.restore();
       }
 
-      // 2. Render Synchronized Miniature Logo inside the Floating Liquid Glass Dock
       if (miniCtx && miniCanvas) {
         miniCtx.clearRect(0, 0, miniCanvas.width, miniCanvas.height);
         drawBackdropSequence(
@@ -2127,7 +2320,6 @@ function initMacExperience() {
         );
       }
 
-      // 3. Render Full-Screen Center-Stage Canvas during Backdrop Showcase Mode
       if (showcaseActive && showcaseCtx && showcaseCanvas) {
         showcaseCtx.save();
         showcaseCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
