@@ -162,6 +162,9 @@ const I18N = {
     "mac.dockSub": "Apple Logo · 60fps",
     "mac.showcaseSub": "60fps RGB 光影 · 液态玻璃",
     "mac.showcaseHint": "点击任意处或按 Esc 返回界面",
+    "linux.themeDesc": "Linux 液态玻璃与光影背景氛围",
+    "linux.dockSub": "Tux · 60fps",
+    "linux.showcaseSub": "60fps RGB 光影 · Linux 液态玻璃",
     "toast.created": "网络已创建",
     "toast.joined": "已加入网络",
     "toast.stopped": "已断开连接",
@@ -332,6 +335,9 @@ const I18N = {
     "mac.dockSub": "Apple Logo · 60fps",
     "mac.showcaseSub": "60fps RGB Timewarp · Liquid Glass",
     "mac.showcaseHint": "Click anywhere or press Esc to return",
+    "linux.themeDesc": "Linux Liquid Glass & ambient backdrop mood",
+    "linux.dockSub": "Tux · 60fps",
+    "linux.showcaseSub": "60fps RGB Timewarp · Linux Liquid Glass",
     "toast.created": "Network created",
     "toast.joined": "Joined network",
     "toast.stopped": "Disconnected",
@@ -404,8 +410,63 @@ const MAC_THEMES = [
   },
 ];
 
+const LINUX_THEMES = [
+  {
+    id: "obsidian-mist",
+    i18nKey: "theme.obsidianMist",
+    aura: "rgba(216, 226, 246, 0.2)",
+    coreFillTop: "rgba(18, 22, 32, 0.22)",
+    coreFillBottom: "rgba(6, 8, 13, 0.36)",
+    rimRgb: "234, 240, 252",
+    coreTint: "rgba(255, 255, 255, 0.96)",
+    rgbWarm: "rgba(255, 146, 78, 0.32)",
+    rgbCool: "rgba(104, 182, 255, 0.28)",
+    ember: "rgba(255, 172, 92, 0.68)",
+  },
+  {
+    id: "aurora-midnight",
+    i18nKey: "theme.auroraMidnight",
+    aura: "rgba(148, 166, 255, 0.26)",
+    coreFillTop: "rgba(26, 28, 84, 0.22)",
+    coreFillBottom: "rgba(10, 12, 38, 0.38)",
+    rimRgb: "204, 218, 255",
+    coreTint: "rgba(236, 242, 255, 0.98)",
+    rgbWarm: "rgba(222, 122, 255, 0.35)",
+    rgbCool: "rgba(72, 226, 255, 0.33)",
+    ember: "rgba(220, 146, 255, 0.7)",
+  },
+  {
+    id: "titanium-dusk",
+    i18nKey: "theme.titaniumDusk",
+    aura: "rgba(255, 192, 152, 0.23)",
+    coreFillTop: "rgba(58, 36, 30, 0.22)",
+    coreFillBottom: "rgba(20, 12, 10, 0.38)",
+    rimRgb: "255, 226, 204",
+    coreTint: "rgba(255, 246, 238, 0.98)",
+    rgbWarm: "rgba(255, 138, 78, 0.38)",
+    rgbCool: "rgba(218, 174, 248, 0.25)",
+    ember: "rgba(255, 178, 104, 0.74)",
+  },
+  {
+    id: "deep-sequoia",
+    i18nKey: "theme.deepSequoia",
+    aura: "rgba(96, 236, 220, 0.23)",
+    coreFillTop: "rgba(15, 56, 64, 0.22)",
+    coreFillBottom: "rgba(5, 20, 24, 0.38)",
+    rimRgb: "190, 248, 242",
+    coreTint: "rgba(234, 255, 250, 0.98)",
+    rgbWarm: "rgba(255, 184, 110, 0.25)",
+    rgbCool: "rgba(66, 244, 220, 0.37)",
+    ember: "rgba(124, 248, 230, 0.68)",
+  },
+];
+
 function getMacThemeMeta(id) {
   return MAC_THEMES.find((x) => x.id === id) || MAC_THEMES[0];
+}
+
+function getLinuxThemeMeta(id) {
+  return LINUX_THEMES.find((x) => x.id === id) || LINUX_THEMES[0];
 }
 
 function updateThemeLabels() {
@@ -2344,12 +2405,965 @@ function initMacExperience() {
   requestAnimationFrame(frame);
 }
 
+let linuxExperienceInitialized = false;
+
+function initLinuxExperience() {
+  if (linuxExperienceInitialized) return;
+  linuxExperienceInitialized = true;
+
+  document.body.classList.add("platform-linux");
+
+  // Swap only Linux-specific descriptive copy while keeping macOS strings untouched
+  const themeDescEl = document.getElementById("settings-theme-desc");
+  if (themeDescEl) themeDescEl.dataset.i18n = "linux.themeDesc";
+  const dockSubEl = document.getElementById("dock-theme-sub");
+  if (dockSubEl) dockSubEl.dataset.i18n = "linux.dockSub";
+  const showcaseSubEl = document.getElementById("showcase-sub");
+  if (showcaseSubEl) showcaseSubEl.dataset.i18n = "linux.showcaseSub";
+  const logoBtnEl = document.getElementById("btn-sidebar-logo");
+  if (logoBtnEl) logoBtnEl.setAttribute("aria-label", "Linux Tux Dynamic Logo Showcase");
+  applyI18n();
+
+  // Restore saved gradient theme immediately (before async settings resolve)
+  let initialTheme = currentTheme;
+  try {
+    const saved = localStorage.getItem("tetherdesk_mac_theme");
+    if (saved) initialTheme = saved;
+  } catch {
+    // ignore
+  }
+  applyMacTheme(initialTheme, false);
+
+  // Settings theme picker & floating dock theme swatches
+  const bindThemeButtons = (selector) => {
+    document.querySelectorAll(selector).forEach((btn) => {
+      btn.addEventListener("click", () => {
+        applyMacTheme(btn.dataset.theme, true);
+      });
+    });
+  };
+  bindThemeButtons("#settings-theme-picker .theme-chip");
+  bindThemeButtons("#dock-swatches .dock-swatch");
+
+  const cycleTheme = (delta) => {
+    const idx = LINUX_THEMES.findIndex((x) => x.id === currentTheme);
+    const next = LINUX_THEMES[(idx + delta + LINUX_THEMES.length) % LINUX_THEMES.length];
+    applyMacTheme(next.id, true);
+  };
+  document.getElementById("btn-theme-prev")?.addEventListener("click", () => cycleTheme(-1));
+  document.getElementById("btn-theme-next")?.addEventListener("click", () => cycleTheme(1));
+
+  // Cursor-tracking Liquid Glass reflection sweep on glass cards
+  document.addEventListener(
+    "pointermove",
+    (e) => {
+      const card = e.target?.closest?.(".card, .device-card");
+      if (!card) return;
+      const rect = card.getBoundingClientRect();
+      card.style.setProperty("--mx", `${e.clientX - rect.left}px`);
+      card.style.setProperty("--my", `${e.clientY - rect.top}px`);
+    },
+    { passive: true }
+  );
+
+  // Showcase mode toggle (fades UI so the 60fps glowing Tux ↔ >_ Terminal logo takes center stage)
+  let showcaseActive = false;
+  const setShowcase = (active) => {
+    showcaseActive = Boolean(active);
+    document.body.classList.toggle("mac-showcase", showcaseActive);
+  };
+  document.getElementById("btn-sidebar-logo")?.addEventListener("click", () => {
+    setShowcase(!showcaseActive);
+  });
+  document.getElementById("btn-showcase-toggle")?.addEventListener("click", () => {
+    setShowcase(!showcaseActive);
+  });
+  document.getElementById("btn-showcase-expand")?.addEventListener("click", () => {
+    setShowcase(!showcaseActive);
+  });
+  document.getElementById("mac-showcase-overlay")?.addEventListener("click", () => {
+    setShowcase(false);
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && showcaseActive) {
+      setShowcase(false);
+    }
+  });
+
+  // Pause / play motion control (respects prefers-reduced-motion)
+  let motionPaused = window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches || false;
+  const syncMotionIcons = () => {
+    document.getElementById("icon-motion-pause")?.classList.toggle("hidden", motionPaused);
+    document.getElementById("icon-motion-play")?.classList.toggle("hidden", !motionPaused);
+  };
+  syncMotionIcons();
+  document.getElementById("btn-logo-motion")?.addEventListener("click", () => {
+    motionPaused = !motionPaused;
+    syncMotionIcons();
+  });
+
+  // ===== 60fps LINUX MONOCHROME LIGHT-LINE TUX ↔ >_ TERMINAL RGB TIMEWARP ENGINE =====
+  // 13.2s seamless dual-act loop matching macOS aesthetics with Linux-native identity:
+  //   Act 1 (0.0s - 6.55s, wraps at 13.0s): Monochrome sculpted light-line Tux Penguin
+  //     - 3 synchronized light arcs draw & close the Tux silhouette with warm leading tips
+  //     - Theme-adaptive translucent smoked-glass inner volume + orbital rim light + breathing
+  //     - Minimalist belly arch, beak contour & specular eye light-points (strictly monochrome)
+  //   Act 2 (6.38s - 13.08s): Minimalist glowing Linux terminal prompt `>_`
+  //     - Trim-path draw-in of `>` then `_` with warm leading sparks, horizontal sweep & calm cursor breath
+  //     - Smooth overlapping handoffs with cool RGB Timewarp trails and zero blank gap
+  const showcaseCanvas = document.getElementById("mac-logo-canvas");
+  const sidebarCanvas = document.getElementById("mac-sidebar-logo-canvas");
+  const miniCanvas = document.getElementById("mac-mini-logo-canvas");
+  if (!sidebarCanvas && !showcaseCanvas) return;
+
+  const showcaseCtx = showcaseCanvas ? showcaseCanvas.getContext("2d") : null;
+  const sidebarCtx = sidebarCanvas ? sidebarCanvas.getContext("2d") : null;
+  const miniCtx = miniCanvas ? miniCanvas.getContext("2d") : null;
+
+  function buildPolylineFromCubics(cubics, stepsPerSeg = 22) {
+    const pts = [];
+    let totalLen = 0;
+    for (let s = 0; s < cubics.length; s++) {
+      const [x0, y0, x1, y1, x2, y2, x3, y3] = cubics[s];
+      const startStep = s === 0 ? 0 : 1;
+      for (let i = startStep; i <= stepsPerSeg; i++) {
+        const t = i / stepsPerSeg;
+        const mt = 1 - t;
+        const x =
+          mt * mt * mt * x0 +
+          3 * mt * mt * t * x1 +
+          3 * mt * t * t * x2 +
+          t * t * t * x3;
+        const y =
+          mt * mt * mt * y0 +
+          3 * mt * mt * t * y1 +
+          3 * mt * t * t * y2 +
+          t * t * t * y3;
+        if (pts.length > 0) {
+          const prev = pts[pts.length - 1];
+          totalLen += Math.hypot(x - prev.x, y - prev.y);
+        }
+        pts.push({ x, y, len: totalLen });
+      }
+    }
+    const inv = totalLen > 0 ? 1 / totalLen : 1;
+    for (let i = 0; i < pts.length; i++) pts[i].u = pts[i].len * inv;
+    return pts;
+  }
+
+  function buildClosedPathFromCubics(cubics) {
+    const p = new Path2D();
+    if (cubics.length === 0) return p;
+    p.moveTo(cubics[0][0], cubics[0][1]);
+    for (let i = 0; i < cubics.length; i++) {
+      const [, , x1, y1, x2, y2, x3, y3] = cubics[i];
+      p.bezierCurveTo(x1, y1, x2, y2, x3, y3);
+    }
+    p.closePath();
+    return p;
+  }
+
+  // Sculpted minimalist Tux penguin outer silhouette (viewBox 0 0 800 1000, centered at 400, 505)
+  // Clockwise from top head crown -> right cheek -> neck tuck -> outstretched right flipper ->
+  // armpit -> rounded lower flank -> subtle seated double-lobe base -> mirrored left side -> crown
+  const TUX_BODY_CUBICS = [
+    [400, 118, 492, 118, 540, 178, 540, 260],
+    [540, 260, 540, 300, 524, 326, 518, 344],
+    [518, 344, 608, 396, 678, 494, 690, 588],
+    [690, 588, 694, 622, 662, 634, 616, 602],
+    [616, 602, 598, 588, 586, 596, 594, 636],
+    [594, 636, 614, 708, 610, 790, 566, 848],
+    [566, 848, 534, 890, 466, 896, 400, 882],
+    [400, 882, 334, 896, 266, 890, 234, 848],
+    [234, 848, 190, 790, 186, 708, 206, 636],
+    [206, 636, 214, 596, 202, 588, 184, 602],
+    [184, 602, 138, 634, 106, 622, 110, 588],
+    [110, 588, 122, 494, 192, 396, 282, 344],
+    [282, 344, 276, 326, 260, 300, 260, 260],
+    [260, 260, 260, 178, 308, 118, 400, 118],
+  ];
+
+  const TUX_BODY_PATH = buildClosedPathFromCubics(TUX_BODY_CUBICS);
+  const TUX_BODY_POLY = buildPolylineFromCubics(TUX_BODY_CUBICS, 22);
+
+  // Minimalist Tux belly arch (delicate open teardrop curve inside torso)
+  const TUX_BELLY_POLY = buildPolylineFromCubics([
+    [274, 774, 232, 646, 272, 438, 400, 438],
+    [400, 438, 528, 438, 568, 646, 526, 774],
+  ], 28);
+
+  // Minimalist Tux sculpted monochrome beak polyline (open sleek chevron)
+  const TUX_BEAK_POLY = buildPolylineFromCubics([
+    [358, 298, 376, 326, 390, 338, 400, 340],
+    [400, 340, 410, 338, 424, 326, 442, 298],
+  ], 18);
+
+  // Act 2: Minimalist Linux Terminal Prompt `>_` in normalized R coordinates
+  const TERM_CHEVRON_POLY = buildPolylineFromCubics([
+    [-0.46, -0.34, -0.30, -0.22, -0.14, -0.11, -0.01, -0.025],
+    [-0.01, -0.025, 0.032, -0.004, 0.032, 0.004, -0.01, 0.025],
+    [-0.01, 0.025, -0.14, 0.11, -0.30, 0.22, -0.46, 0.34],
+  ], 24);
+
+  const TERM_CURSOR_POLY = buildPolylineFromCubics([
+    [0.12, 0.32, 0.26, 0.32, 0.40, 0.32, 0.56, 0.32],
+  ], 28);
+
+  function samplePolyPoint(poly, u) {
+    const uc = u <= 0 ? 0 : u >= 1 ? 1 : u;
+    let lo = 0;
+    let hi = poly.length - 1;
+    while (lo + 1 < hi) {
+      const mid = (lo + hi) >> 1;
+      if (poly[mid].u <= uc) lo = mid;
+      else hi = mid;
+    }
+    const a = poly[lo];
+    const b = poly[hi];
+    const span = b.u - a.u;
+    const f = span > 1e-6 ? (uc - a.u) / span : 0;
+    return { x: a.x + (b.x - a.x) * f, y: a.y + (b.y - a.y) * f };
+  }
+
+  function traceTrimmedPoly(c, poly, u0, u1, scale = 1) {
+    if (u1 - u0 <= 0.001) return false;
+    const drawSpan = (a, b) => {
+      const s = Math.max(0, Math.min(1, a));
+      const e = Math.max(0, Math.min(1, b));
+      if (e - s <= 0.001) return;
+      const pStart = samplePolyPoint(poly, s);
+      c.moveTo(pStart.x * scale, pStart.y * scale);
+      for (let i = 0; i < poly.length; i++) {
+        const pt = poly[i];
+        if (pt.u > s && pt.u < e) {
+          c.lineTo(pt.x * scale, pt.y * scale);
+        }
+      }
+      const pEnd = samplePolyPoint(poly, e);
+      c.lineTo(pEnd.x * scale, pEnd.y * scale);
+    };
+    c.beginPath();
+    if (u1 <= 1 && u0 >= 0) {
+      drawSpan(u0, u1);
+    } else if (u0 < 0) {
+      drawSpan(u0 + 1, 1);
+      drawSpan(0, Math.min(1, u1));
+    } else {
+      drawSpan(u0, 1);
+      drawSpan(0, Math.min(1, u1 - 1));
+    }
+    return true;
+  }
+
+  let width = 1060;
+  let height = 700;
+  let sbW = 202;
+  let sbH = 152;
+  let dpr = Math.min(window.devicePixelRatio || 1, 2);
+
+  const resize = () => {
+    dpr = Math.min(window.devicePixelRatio || 1, 2);
+    width = window.innerWidth;
+    height = window.innerHeight;
+    if (showcaseCanvas) {
+      showcaseCanvas.width = Math.max(1, Math.round(width * dpr));
+      showcaseCanvas.height = Math.max(1, Math.round(height * dpr));
+    }
+    if (sidebarCanvas) {
+      const rect = sidebarCanvas.getBoundingClientRect();
+      sbW = Math.max(140, Math.round(rect.width || 202));
+      sbH = Math.max(100, Math.round(rect.height || 152));
+      sidebarCanvas.width = Math.max(1, Math.round(sbW * dpr));
+      sidebarCanvas.height = Math.max(1, Math.round(sbH * dpr));
+    }
+  };
+  resize();
+  requestAnimationFrame(resize);
+  window.addEventListener("resize", resize);
+
+  // Smooth cursor parallax state
+  let targetMouseX = 0;
+  let targetMouseY = 0;
+  let mouseX = 0;
+  let mouseY = 0;
+  window.addEventListener(
+    "pointermove",
+    (e) => {
+      targetMouseX = (e.clientX / Math.max(1, width) - 0.5) * 2;
+      targetMouseY = (e.clientY / Math.max(1, height) - 0.5) * 2;
+    },
+    { passive: true }
+  );
+
+  const CYCLE_DURATION = 13.2;
+  let simTime = 1.9;
+  let lastTs = performance.now();
+
+  function clamp01(v) {
+    return v < 0 ? 0 : v > 1 ? 1 : v;
+  }
+
+  function smoothstep(edge0, edge1, x) {
+    const t = clamp01((x - edge0) / (edge1 - edge0));
+    return t * t * (3 - 2 * t);
+  }
+
+  function easeInOutCubic(x) {
+    const t = clamp01(x);
+    return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+  }
+
+  function getTuxStateAt(tCycle) {
+    let localT = tCycle;
+    if (localT >= 13.0) localT -= CYCLE_DURATION;
+    if (localT < -0.2 || localT > 6.58) return null;
+
+    const drawIn = easeInOutCubic((localT + 0.18) / 1.55);
+    const retractOut = easeInOutCubic((localT - 5.15) / 1.4);
+    if (retractOut >= 0.995) return null;
+
+    const p = clamp01((localT + 0.18) / 6.72);
+    const bodyFillAlpha = smoothstep(0.42, 0.96, drawIn) * (1 - smoothstep(0.05, 0.65, retractOut));
+    const detailIn = smoothstep(0.24, 0.88, drawIn);
+    const detailOut = 1 - smoothstep(0.02, 0.62, retractOut);
+    const detailVis = detailIn * detailOut;
+
+    let arcs;
+    if (drawIn < 0.999) {
+      // 3 synchronized light arcs: crown, right flipper/flank, bottom/left arc
+      // Union at drawIn = 1: [-0.16, 0.18] U [0.18, 0.53] U [0.53, 0.84] == [0, 1] seamlessly
+      arcs = [
+        [0.0 - 0.16 * drawIn, 0.0 + 0.18 * drawIn],
+        [0.35 - 0.17 * drawIn, 0.35 + 0.18 * drawIn],
+        [0.685 - 0.155 * drawIn, 0.685 + 0.155 * drawIn],
+      ];
+    } else if (retractOut > 0.001) {
+      const r1 = easeInOutCubic(retractOut);
+      // Union at r1 = 0: [0.12, 0.86] U [0.86, 1.12] == [0, 1] seamlessly with zero pop
+      arcs = [
+        [0.49 - 0.37 * (1 - r1), 0.49 + 0.37 * (1 - r1)],
+        [0.99 - 0.13 * (1 - r1), 0.99 + 0.13 * (1 - r1)],
+      ];
+    } else {
+      arcs = [[0, 1]];
+    }
+
+    const bellyHalf = 0.5 * detailVis;
+    const bellyArc = [0.5 - bellyHalf, 0.5 + bellyHalf];
+    const beakStart = retractOut > 0.001 ? 0.5 * (1 - detailOut) : 0.0;
+    const beakEnd = retractOut > 0.001 ? 1.0 - 0.5 * (1 - detailOut) : detailIn;
+    const eyeVis = smoothstep(0.45, 0.95, drawIn) * (1 - smoothstep(0.0, 0.45, retractOut));
+    const breath = 1 + 0.013 * Math.sin(p * Math.PI * 2) * bodyFillAlpha;
+
+    return {
+      p,
+      drawIn,
+      retractOut,
+      bodyFillAlpha,
+      detailVis,
+      eyeVis,
+      breath,
+      arcs,
+      bellyArc,
+      beakArc: [beakStart, beakEnd],
+      angle: 0.25 + p * Math.PI * 1.95,
+    };
+  }
+
+  function getTerminalStateAt(tCycle) {
+    if (tCycle < 6.38 || tCycle > 13.08) return null;
+
+    const localT = tCycle - 6.38;
+    const p = clamp01(localT / 6.7);
+
+    const chevronDraw = easeInOutCubic(localT / 1.15);
+    const cursorDraw = easeInOutCubic((localT - 0.3) / 0.98);
+
+    const chevronRetract = easeInOutCubic((localT - 5.12) / 1.22);
+    const cursorRetract = easeInOutCubic((localT - 5.45) / 1.18);
+
+    const chevronU0 = chevronRetract * 0.96;
+    const chevronU1 = Math.min(1, chevronDraw);
+    const cursorU0 = cursorRetract * 0.96;
+    const cursorU1 = Math.min(1, cursorDraw);
+
+    const volumeAlpha =
+      smoothstep(0.35, 0.9, chevronDraw) * (1 - smoothstep(0.0, 0.6, chevronRetract));
+    const cruiseFactor =
+      smoothstep(0.85, 1.0, cursorDraw) * (1 - smoothstep(0.0, 0.25, cursorRetract));
+    const cursorBreath = 1 - cruiseFactor * 0.32 * (0.5 - 0.5 * Math.cos((localT - 1.3) * 3.1));
+
+    return {
+      p,
+      localT,
+      lightSide: -Math.cos(p * Math.PI),
+      chevronU0,
+      chevronU1,
+      cursorU0,
+      cursorU1,
+      chevronDraw,
+      cursorDraw,
+      chevronRetract,
+      cursorRetract,
+      volumeAlpha,
+      cursorBreath,
+    };
+  }
+
+  function drawTuxTrimChannel(c, state, strokeStyle, lineWidth, shadowColor, shadowBlur, includeDetails) {
+    if (!state) return;
+    c.save();
+    c.lineCap = "round";
+    c.lineJoin = "round";
+    c.strokeStyle = strokeStyle;
+    c.lineWidth = lineWidth;
+    if (shadowBlur > 0) {
+      c.shadowColor = shadowColor;
+      c.shadowBlur = shadowBlur;
+    }
+    for (let i = 0; i < state.arcs.length; i++) {
+      const [u0, u1] = state.arcs[i];
+      if (traceTrimmedPoly(c, TUX_BODY_POLY, u0, u1, 1)) {
+        c.stroke();
+      }
+    }
+    if (includeDetails && state.detailVis > 0.02) {
+      c.lineWidth = lineWidth * 0.72;
+      const [b0, b1] = state.bellyArc;
+      if (traceTrimmedPoly(c, TUX_BELLY_POLY, b0, b1, 1)) {
+        c.stroke();
+      }
+      c.lineWidth = lineWidth * 0.76;
+      const [k0, k1] = state.beakArc;
+      if (traceTrimmedPoly(c, TUX_BEAK_POLY, k0, k1, 1)) {
+        c.stroke();
+      }
+    }
+    c.restore();
+  }
+
+  function drawTuxEyePoint(c, ex, ey, eyeVis, lx, palette, isMini) {
+    if (eyeVis <= 0.02) return;
+    const shimmer = 0.72 + 0.28 * clamp01(0.5 + (ex < 400 ? -lx : lx) * 0.55);
+    c.save();
+    c.globalAlpha = eyeVis * shimmer;
+
+    if (!isMini) {
+      const halo = c.createRadialGradient(ex, ey, 2, ex, ey, 38);
+      halo.addColorStop(0, "rgba(255, 255, 255, 0.72)");
+      halo.addColorStop(0.38, `rgba(${palette.rimRgb}, 0.24)`);
+      halo.addColorStop(1, "rgba(0, 0, 0, 0)");
+      c.fillStyle = halo;
+      c.beginPath();
+      c.arc(ex, ey, 38, 0, Math.PI * 2);
+      c.fill();
+    }
+
+    // Sculpted minimalist specular light-droplet (zero cartoon ring)
+    const rx = isMini ? 13 : 9.5;
+    const ry = isMini ? 17 : 13.5;
+    const eyeGrad = c.createRadialGradient(ex + lx * 2.5, ey - 3, 1, ex, ey, ry * 1.15);
+    eyeGrad.addColorStop(0, "rgba(255, 255, 255, 0.98)");
+    eyeGrad.addColorStop(0.55, `rgba(${palette.rimRgb}, 0.72)`);
+    eyeGrad.addColorStop(1, `rgba(${palette.rimRgb}, 0.14)`);
+    c.fillStyle = eyeGrad;
+    c.shadowColor = `rgba(${palette.rimRgb}, 0.85)`;
+    c.shadowBlur = isMini ? 3 : 10;
+    c.beginPath();
+    c.ellipse(ex, ey, rx, ry, 0, 0, Math.PI * 2);
+    c.fill();
+    c.restore();
+  }
+
+  function renderLinuxTuxAct(c, cx, cy, R, tCycle, palette, isMini) {
+    const stNow = getTuxStateAt(tCycle);
+    const dtWarp = 0.072;
+    const stWarm = getTuxStateAt((tCycle + dtWarp + CYCLE_DURATION) % CYCLE_DURATION);
+    const stCool = getTuxStateAt((tCycle - dtWarp + CYCLE_DURATION) % CYCLE_DURATION);
+    if (!stNow && !stWarm && !stCool) return;
+
+    const ref = stNow || stWarm || stCool;
+    const lx = Math.cos(ref.angle);
+    const ly = Math.sin(ref.angle);
+    const scale = (R / 465) * (isMini ? 1 : ref.breath);
+    const vis = stNow ? Math.min(1, stNow.drawIn) * (1 - stNow.retractOut) : 0.25;
+
+    c.save();
+    c.translate(cx, cy);
+
+    if (!isMini && stNow && stNow.bodyFillAlpha > 0.02) {
+      const hx = lx * R * 0.4;
+      const hy = ly * R * 0.34;
+      const haloGrad = c.createRadialGradient(hx, hy, R * 0.12, hx, hy, R * 1.42);
+      haloGrad.addColorStop(0, palette.aura);
+      haloGrad.addColorStop(0.45, "rgba(255, 255, 255, 0.045)");
+      haloGrad.addColorStop(1, "rgba(0, 0, 0, 0)");
+      c.save();
+      c.globalAlpha = stNow.bodyFillAlpha;
+      c.fillStyle = haloGrad;
+      c.beginPath();
+      c.arc(hx, hy, R * 1.42, 0, Math.PI * 2);
+      c.fill();
+      c.restore();
+    }
+
+    c.save();
+    c.scale(scale, scale);
+    c.translate(-400, -505);
+
+    const gSpan = 560;
+    const gStartX = 400 - lx * gSpan;
+    const gStartY = 505 - ly * gSpan;
+    const gEndX = 400 + lx * gSpan;
+    const gEndY = 505 + ly * gSpan;
+
+    const makeRimGrad = (alphaPeak, alphaMid, alphaOpposite) => {
+      const g = c.createLinearGradient(gStartX, gStartY, gEndX, gEndY);
+      g.addColorStop(0, `rgba(${palette.rimRgb}, ${alphaOpposite})`);
+      g.addColorStop(0.32, `rgba(${palette.rimRgb}, 0.03)`);
+      g.addColorStop(0.66, `rgba(${palette.rimRgb}, ${alphaMid})`);
+      g.addColorStop(1, `rgba(255, 255, 255, ${alphaPeak})`);
+      return g;
+    };
+
+    // Faint translucent smoked-glass inner core (allows backdrop gradient to shine through)
+    if (stNow && stNow.bodyFillAlpha > 0.01) {
+      c.save();
+      c.globalAlpha = stNow.bodyFillAlpha;
+      c.clip(TUX_BODY_PATH);
+
+      const coreGrad = c.createLinearGradient(0, 80, 0, 920);
+      coreGrad.addColorStop(0, palette.coreFillTop);
+      coreGrad.addColorStop(1, palette.coreFillBottom);
+      c.fillStyle = coreGrad;
+      c.fillRect(0, 0, 820, 1020);
+
+      const innerGrad = c.createLinearGradient(gStartX, gStartY, gEndX, gEndY);
+      innerGrad.addColorStop(0, `rgba(${palette.rimRgb}, 0.16)`);
+      innerGrad.addColorStop(0.28, "rgba(0, 0, 0, 0)");
+      innerGrad.addColorStop(0.68, "rgba(0, 0, 0, 0)");
+      innerGrad.addColorStop(0.92, `rgba(${palette.rimRgb}, 0.25)`);
+      innerGrad.addColorStop(1, "rgba(255, 255, 255, 0.42)");
+      c.fillStyle = innerGrad;
+      c.fillRect(0, 0, 820, 1020);
+
+      // Subtle luminous glass sheen inside the minimalist belly contour
+      const bellySheen = c.createRadialGradient(400 + lx * 36, 615 + ly * 24, 24, 400, 625, 240);
+      const sheenStrength = 0.15 + 0.08 * Math.sin(stNow.p * Math.PI * 1.6);
+      bellySheen.addColorStop(0, `rgba(255, 255, 255, ${sheenStrength})`);
+      bellySheen.addColorStop(0.55, `rgba(${palette.rimRgb}, ${sheenStrength * 0.34})`);
+      bellySheen.addColorStop(1, "rgba(0, 0, 0, 0)");
+      c.fillStyle = bellySheen;
+      c.fillRect(0, 0, 820, 1020);
+
+      c.restore();
+    }
+
+    // Soft outer bloom pass (sculpted optical glass contrast)
+    if (stNow) {
+      drawTuxTrimChannel(
+        c,
+        stNow,
+        makeRimGrad(0.5, 0.18, 0.09),
+        36,
+        `rgba(${palette.rimRgb}, 0.82)`,
+        isMini ? 7 : 30 * scale * 4,
+        false
+      );
+    }
+
+    // True temporal RGB Timewarp passes (warm leads on draw-in, cool trails on retract-out)
+    c.save();
+    c.globalCompositeOperation = "lighter";
+    if (stWarm) {
+      c.save();
+      c.translate(lx * 4 + 3, ly * 4 + 2);
+      drawTuxTrimChannel(
+        c,
+        stWarm,
+        palette.rgbWarm,
+        isMini ? 22 : 16,
+        palette.rgbWarm,
+        isMini ? 4 : 16,
+        true
+      );
+      c.restore();
+    }
+    if (stCool) {
+      c.save();
+      c.translate(-lx * 4 - 3, -ly * 4 - 2);
+      drawTuxTrimChannel(
+        c,
+        stCool,
+        palette.rgbCool,
+        isMini ? 22 : 16,
+        palette.rgbCool,
+        isMini ? 4 : 16,
+        true
+      );
+      c.restore();
+    }
+    c.restore();
+
+    // Crisp core orbital rim highlight
+    if (stNow) {
+      drawTuxTrimChannel(
+        c,
+        stNow,
+        makeRimGrad(0.98, 0.44 + 0.16 * vis, 0.2),
+        isMini ? 21 : 12,
+        palette.coreTint,
+        isMini ? 4 : 13,
+        false
+      );
+
+      // Refined internal belly arch (fades gently toward base) & minimalist beak chevron
+      if (stNow.detailVis > 0.02) {
+        c.save();
+        c.lineCap = "round";
+        c.lineJoin = "round";
+
+        const [b0, b1] = stNow.bellyArc;
+        if (traceTrimmedPoly(c, TUX_BELLY_POLY, b0, b1, 1)) {
+          const bellyGrad = c.createLinearGradient(400, 434, 400, 780);
+          bellyGrad.addColorStop(0, `rgba(255, 255, 255, ${0.78 * stNow.detailVis})`);
+          bellyGrad.addColorStop(0.55, `rgba(${palette.rimRgb}, ${0.42 * stNow.detailVis})`);
+          bellyGrad.addColorStop(1, `rgba(${palette.rimRgb}, 0.04)`);
+          c.strokeStyle = bellyGrad;
+          c.lineWidth = isMini ? 13 : 8;
+          c.shadowColor = `rgba(${palette.rimRgb}, 0.72)`;
+          c.shadowBlur = isMini ? 3 : 10;
+          c.stroke();
+        }
+
+        const [k0, k1] = stNow.beakArc;
+        if (traceTrimmedPoly(c, TUX_BEAK_POLY, k0, k1, 1)) {
+          c.strokeStyle = makeRimGrad(0.92, 0.56, 0.36);
+          c.lineWidth = isMini ? 14 : 8.5;
+          c.shadowColor = palette.coreTint;
+          c.shadowBlur = isMini ? 3 : 10;
+          c.stroke();
+        }
+
+        c.restore();
+      }
+
+      // Minimalist monochrome eye light-points
+      if (stNow.eyeVis > 0.02) {
+        drawTuxEyePoint(c, 344, 246, stNow.eyeVis, lx, palette, isMini);
+        drawTuxEyePoint(c, 456, 246, stNow.eyeVis, lx, palette, isMini);
+      }
+
+      // Warm luminous pen-tip sparks while the 3 draw-in arcs sweep out
+      if (!isMini && stNow.drawIn > 0.04 && stNow.drawIn < 0.96) {
+        c.save();
+        c.globalCompositeOperation = "lighter";
+        for (let i = 0; i < stNow.arcs.length; i++) {
+          const [, uEnd] = stNow.arcs[i];
+          const uWrapped = ((uEnd % 1) + 1) % 1;
+          const pt = samplePolyPoint(TUX_BODY_POLY, uWrapped);
+          const sparkR = 54;
+          const sg = c.createRadialGradient(pt.x, pt.y, 0, pt.x, pt.y, sparkR);
+          sg.addColorStop(0, palette.ember);
+          sg.addColorStop(0.45, palette.rgbWarm);
+          sg.addColorStop(1, "rgba(255, 130, 50, 0)");
+          c.fillStyle = sg;
+          c.beginPath();
+          c.arc(pt.x, pt.y, sparkR, 0, Math.PI * 2);
+          c.fill();
+        }
+        c.restore();
+      }
+    }
+
+    c.restore();
+    c.restore();
+  }
+
+  function drawTerminalTrimChannel(c, st, R, strokeStyle, lineWidth, shadowColor, shadowBlur) {
+    if (!st) return;
+    c.save();
+    c.lineCap = "round";
+    c.lineJoin = "round";
+    c.strokeStyle = strokeStyle;
+    c.lineWidth = lineWidth;
+    if (shadowBlur > 0) {
+      c.shadowColor = shadowColor;
+      c.shadowBlur = shadowBlur;
+    }
+    if (traceTrimmedPoly(c, TERM_CHEVRON_POLY, st.chevronU0, st.chevronU1, R)) {
+      c.stroke();
+    }
+    if (traceTrimmedPoly(c, TERM_CURSOR_POLY, st.cursorU0, st.cursorU1, R)) {
+      c.stroke();
+    }
+    c.restore();
+  }
+
+  function renderLinuxTerminalAct(c, cx, cy, R, tCycle, palette, isMini) {
+    const stNow = getTerminalStateAt(tCycle);
+    const dtWarp = 0.075;
+    const stWarm = getTerminalStateAt((tCycle + dtWarp + CYCLE_DURATION) % CYCLE_DURATION);
+    const stCool = getTerminalStateAt((tCycle - dtWarp + CYCLE_DURATION) % CYCLE_DURATION);
+    if (!stNow && !stWarm && !stCool) return;
+
+    const ref = stNow || stWarm || stCool;
+
+    c.save();
+    c.translate(cx, cy);
+
+    if (!isMini && stNow && stNow.volumeAlpha > 0.02) {
+      c.save();
+      c.globalAlpha = stNow.volumeAlpha;
+      const auraR = R * 1.4;
+      const auraGrad = c.createRadialGradient(
+        ref.lightSide * 0.22 * R,
+        0.04 * R,
+        0.06 * R,
+        0,
+        0.04 * R,
+        auraR
+      );
+      auraGrad.addColorStop(0, palette.aura);
+      auraGrad.addColorStop(0.5, "rgba(255, 255, 255, 0.025)");
+      auraGrad.addColorStop(1, "rgba(0, 0, 0, 0)");
+      c.fillStyle = auraGrad;
+      c.beginPath();
+      c.arc(0, 0.04 * R, auraR, 0, Math.PI * 2);
+      c.fill();
+      c.restore();
+    }
+
+    // Subtle sculpted glass light bevel behind `>` and soft reflection veil under `_`
+    if (stNow && stNow.volumeAlpha > 0.01) {
+      c.save();
+      c.globalAlpha = stNow.volumeAlpha;
+
+      c.beginPath();
+      c.moveTo(-0.46 * R, -0.34 * R);
+      c.lineTo(0.02 * R, 0);
+      c.lineTo(-0.46 * R, 0.34 * R);
+      c.lineTo(-0.62 * R, 0.22 * R);
+      c.lineTo(-0.28 * R, 0);
+      c.lineTo(-0.62 * R, -0.22 * R);
+      c.closePath();
+      const chevBevel = c.createLinearGradient(-0.6 * R, 0, 0.04 * R, 0);
+      chevBevel.addColorStop(0, `rgba(${palette.rimRgb}, 0)`);
+      chevBevel.addColorStop(0.62, `rgba(${palette.rimRgb}, 0.1)`);
+      chevBevel.addColorStop(0.9, `rgba(${palette.rimRgb}, 0.26)`);
+      chevBevel.addColorStop(1, "rgba(255, 255, 255, 0.38)");
+      c.fillStyle = chevBevel;
+      c.fill();
+
+      c.beginPath();
+      c.rect(0.11 * R, 0.32 * R, 0.46 * R, 0.22 * R);
+      const cursorVeil = c.createLinearGradient(0, 0.32 * R, 0, 0.54 * R);
+      cursorVeil.addColorStop(0, `rgba(${palette.rimRgb}, ${0.24 * stNow.cursorBreath})`);
+      cursorVeil.addColorStop(0.5, `rgba(${palette.rimRgb}, ${0.08 * stNow.cursorBreath})`);
+      cursorVeil.addColorStop(1, `rgba(${palette.rimRgb}, 0)`);
+      c.fillStyle = cursorVeil;
+      c.fill();
+
+      c.restore();
+    }
+
+    // Temporal RGB Timewarp passes
+    c.save();
+    c.globalCompositeOperation = "lighter";
+    if (stWarm) {
+      c.save();
+      c.translate(ref.lightSide * 0.012 * R + 0.008 * R, 0.006 * R);
+      drawTerminalTrimChannel(
+        c,
+        stWarm,
+        R,
+        palette.rgbWarm,
+        Math.max(1.2, 0.036 * R),
+        palette.rgbWarm,
+        isMini ? 4 : 0.14 * R
+      );
+      c.restore();
+    }
+    if (stCool) {
+      c.save();
+      c.translate(-ref.lightSide * 0.012 * R - 0.008 * R, -0.006 * R);
+      drawTerminalTrimChannel(
+        c,
+        stCool,
+        R,
+        palette.rgbCool,
+        Math.max(1.2, 0.036 * R),
+        palette.rgbCool,
+        isMini ? 4 : 0.14 * R
+      );
+      c.restore();
+    }
+    c.restore();
+
+    if (stNow) {
+      // Soft outer glow pass
+      drawTerminalTrimChannel(
+        c,
+        stNow,
+        R,
+        `rgba(${palette.rimRgb}, 0.28)`,
+        Math.max(1.5, 0.052 * R),
+        `rgba(${palette.rimRgb}, 0.85)`,
+        isMini ? 5 : 0.2 * R
+      );
+
+      // Left-to-right sweeping highlight across `>` and calm breathing `_`
+      const sweepPeak = clamp01(0.18 + 0.64 * stNow.p);
+      const promptGrad = c.createLinearGradient(-0.48 * R, -0.2 * R, 0.58 * R, 0.28 * R);
+      promptGrad.addColorStop(0, `rgba(${palette.rimRgb}, 0.34)`);
+      promptGrad.addColorStop(Math.max(0.05, sweepPeak - 0.2), `rgba(${palette.rimRgb}, 0.76)`);
+      promptGrad.addColorStop(sweepPeak, palette.coreTint);
+      promptGrad.addColorStop(Math.min(0.95, sweepPeak + 0.22), "rgba(255, 255, 255, 0.84)");
+      promptGrad.addColorStop(1, `rgba(${palette.rimRgb}, 0.36)`);
+
+      c.save();
+      c.lineCap = "round";
+      c.lineJoin = "round";
+
+      if (traceTrimmedPoly(c, TERM_CHEVRON_POLY, stNow.chevronU0, stNow.chevronU1, R)) {
+        c.lineWidth = Math.max(1.25, isMini ? 0.062 * R : 0.032 * R);
+        c.strokeStyle = promptGrad;
+        c.shadowColor = palette.coreTint;
+        c.shadowBlur = isMini ? 3 : 0.11 * R;
+        c.stroke();
+      }
+
+      if (traceTrimmedPoly(c, TERM_CURSOR_POLY, stNow.cursorU0, stNow.cursorU1, R)) {
+        c.save();
+        c.globalAlpha = stNow.cursorBreath;
+        c.lineWidth = Math.max(1.25, isMini ? 0.062 * R : 0.032 * R);
+        c.strokeStyle = promptGrad;
+        c.shadowColor = `rgba(${palette.rimRgb}, 0.92)`;
+        c.shadowBlur = isMini ? 3 : 0.15 * R;
+        c.stroke();
+        c.restore();
+      }
+      c.restore();
+
+      // Warm leading pen-tip sparks during `>` and `_` draw-in
+      if (!isMini) {
+        const drawTipSpark = (poly, uVal) => {
+          const tipPt = samplePolyPoint(poly, uVal);
+          const tipR = 0.13 * R;
+          c.save();
+          c.globalCompositeOperation = "lighter";
+          const tipGrad = c.createRadialGradient(
+            tipPt.x * R,
+            tipPt.y * R,
+            0,
+            tipPt.x * R,
+            tipPt.y * R,
+            tipR
+          );
+          tipGrad.addColorStop(0, palette.ember);
+          tipGrad.addColorStop(0.45, palette.rgbWarm);
+          tipGrad.addColorStop(1, "rgba(255, 130, 50, 0)");
+          c.fillStyle = tipGrad;
+          c.beginPath();
+          c.arc(tipPt.x * R, tipPt.y * R, tipR, 0, Math.PI * 2);
+          c.fill();
+          c.restore();
+        };
+        if (stNow.chevronDraw > 0.05 && stNow.chevronDraw < 0.94) {
+          drawTipSpark(TERM_CHEVRON_POLY, stNow.chevronU1);
+        }
+        if (stNow.cursorDraw > 0.05 && stNow.cursorDraw < 0.94) {
+          drawTipSpark(TERM_CURSOR_POLY, stNow.cursorU1);
+        }
+      }
+    }
+
+    c.restore();
+  }
+
+  function drawLinuxSequence(c, cx, cy, R, timeSec, palette, isMini = false) {
+    const tCycle = ((timeSec % CYCLE_DURATION) + CYCLE_DURATION) % CYCLE_DURATION;
+    renderLinuxTuxAct(c, cx, cy, R, tCycle, palette, isMini);
+    renderLinuxTerminalAct(c, cx, cy, R, tCycle, palette, isMini);
+  }
+
+  function frame(now) {
+    const dt = Math.min(0.05, Math.max(0, (now - lastTs) / 1000));
+    lastTs = now;
+
+    if (!document.hidden) {
+      if (!motionPaused) {
+        simTime += dt;
+      }
+
+      mouseX += (targetMouseX - mouseX) * 0.06;
+      mouseY += (targetMouseY - mouseY) * 0.06;
+
+      const palette = getLinuxThemeMeta(currentTheme);
+
+      if (sidebarCtx && sidebarCanvas) {
+        sidebarCtx.save();
+        sidebarCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        sidebarCtx.clearRect(0, 0, sbW, sbH);
+        const sbR = Math.min(sbW, sbH) * 0.39;
+        drawLinuxSequence(
+          sidebarCtx,
+          sbW * 0.5 + mouseX * 3.5,
+          sbH * 0.5 + mouseY * 2.5,
+          sbR,
+          simTime,
+          palette,
+          false
+        );
+        sidebarCtx.restore();
+      }
+
+      if (miniCtx && miniCanvas) {
+        miniCtx.clearRect(0, 0, miniCanvas.width, miniCanvas.height);
+        drawLinuxSequence(
+          miniCtx,
+          miniCanvas.width * 0.5,
+          miniCanvas.height * 0.51,
+          miniCanvas.height * 0.38,
+          simTime,
+          palette,
+          true
+        );
+      }
+
+      if (showcaseActive && showcaseCtx && showcaseCanvas) {
+        showcaseCtx.save();
+        showcaseCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        showcaseCtx.clearRect(0, 0, width, height);
+        const bigR = Math.min(width, height) * 0.245;
+        drawLinuxSequence(
+          showcaseCtx,
+          width * 0.5 + mouseX * 14,
+          height * 0.46 + mouseY * 10,
+          bigR,
+          simTime,
+          palette,
+          false
+        );
+        showcaseCtx.restore();
+      }
+    }
+
+    requestAnimationFrame(frame);
+  }
+
+  requestAnimationFrame(frame);
+}
+
 async function initPlatformChrome() {
-  // Fast browser/macOS detection so macOS glass renders without flicker
-  const uaMac = /Mac/i.test(navigator.platform || navigator.userAgent || "");
+  // Fast browser/platform detection so glass stage renders without flicker
+  const ua = navigator.platform || navigator.userAgent || "";
+  const uaMac = /Mac/i.test(ua);
+  const uaLinux = /Linux|X11/i.test(ua) && !/Android/i.test(navigator.userAgent || "");
 
   if (!invoke) {
     if (uaMac) initMacExperience();
+    else if (uaLinux) initLinuxExperience();
     return;
   }
 
@@ -2358,6 +3372,9 @@ async function initPlatformChrome() {
     if (info?.os === "macos") {
       initMacExperience();
       return;
+    }
+    if (info?.os === "linux") {
+      initLinuxExperience();
     }
     if (!info || !info.custom_titlebar) return;
 
@@ -2413,6 +3430,7 @@ async function initPlatformChrome() {
     });
   } catch {
     if (uaMac) initMacExperience();
+    else if (uaLinux) initLinuxExperience();
   }
 }
 

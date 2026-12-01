@@ -1818,3 +1818,537 @@ body.platform-macos.mac-showcase .mac-glass-dock {
   white-space: pre-wrap;
   word-break: break-all;
 }
+
+/* ==========================================================================
+   LINUX LIQUID GLASS, ATMOSPHERIC GRADIENT THEMES & TUX DYNAMIC LOGO STAGE
+   Scoped strictly to body.platform-linux (zero impact on macOS / Windows).
+   WebKitGTK-tuned: blur capped at 22px-28px, no transition on linear-gradients.
+   ========================================================================== */
+
+body.platform-linux .ambient-bg {
+  display: none;
+}
+
+body.platform-linux .mac-backdrop {
+  display: block;
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  overflow: hidden;
+  background: #030407;
+}
+
+body.platform-linux .mac-only-row {
+  display: flex;
+}
+
+body.platform-linux .divider.mac-only-row {
+  display: block;
+}
+
+/* ---- Linux Atmospheric Theme Palette Variables (4 compatible IDs) ---- */
+body.platform-linux,
+body.platform-linux[data-mac-theme="obsidian-mist"] {
+  --mac-grad-base: linear-gradient(
+    180deg,
+    #030306 0%,
+    #07080d 36%,
+    #151822 62%,
+    #3d4352 84%,
+    #747c8c 100%
+  );
+  --mac-orb-1: radial-gradient(circle, rgba(220, 230, 248, 0.22) 0%, rgba(154, 166, 194, 0.06) 44%, transparent 72%);
+  --mac-orb-2: radial-gradient(circle, rgba(255, 214, 182, 0.14) 0%, rgba(206, 168, 138, 0.04) 46%, transparent 72%);
+  --mac-orb-3: radial-gradient(circle, rgba(156, 188, 255, 0.13) 0%, transparent 68%);
+  --mac-horizon: radial-gradient(ellipse 92% 48% at 58% 106%, rgba(212, 220, 236, 0.52) 0%, rgba(122, 130, 148, 0.22) 48%, transparent 78%);
+  --mac-glass-fill: linear-gradient(150deg, rgba(255, 255, 255, 0.11) 0%, rgba(255, 255, 255, 0.045) 48%, rgba(255, 255, 255, 0.024) 100%);
+  --mac-glass-fill-hover: linear-gradient(150deg, rgba(255, 255, 255, 0.155) 0%, rgba(255, 255, 255, 0.065) 48%, rgba(255, 255, 255, 0.04) 100%);
+  --mac-glass-sidebar: linear-gradient(180deg, rgba(255, 255, 255, 0.075) 0%, rgba(255, 255, 255, 0.028) 54%, rgba(255, 255, 255, 0.072) 100%);
+  --mac-glass-rim: linear-gradient(135deg, rgba(255, 255, 255, 0.45) 0%, rgba(255, 255, 255, 0.11) 38%, rgba(255, 255, 255, 0.04) 68%, rgba(255, 255, 255, 0.28) 100%);
+  --mac-accent-glow: rgba(226, 234, 252, 0.22);
+  --mac-logo-stage-bg: radial-gradient(ellipse 92% 86% at 50% 44%, rgba(24, 28, 38, 0.26) 0%, rgba(10, 12, 18, 0.44) 100%);
+  --mac-logo-mini-bg: radial-gradient(circle at 50% 54%, rgba(44, 48, 62, 0.64) 0%, rgba(10, 12, 18, 0.8) 100%);
+}
+
+body.platform-linux[data-mac-theme="aurora-midnight"] {
+  --mac-grad-base: linear-gradient(
+    180deg,
+    #04040f 0%,
+    #090c22 34%,
+    #171b48 62%,
+    #3d2864 84%,
+    #6d659e 100%
+  );
+  --mac-orb-1: radial-gradient(circle, rgba(118, 162, 255, 0.32) 0%, rgba(88, 118, 240, 0.08) 46%, transparent 72%);
+  --mac-orb-2: radial-gradient(circle, rgba(212, 124, 248, 0.25) 0%, rgba(148, 76, 224, 0.07) 48%, transparent 72%);
+  --mac-orb-3: radial-gradient(circle, rgba(68, 226, 255, 0.17) 0%, transparent 68%);
+  --mac-horizon: radial-gradient(ellipse 92% 48% at 58% 106%, rgba(176, 174, 255, 0.46) 0%, rgba(112, 102, 188, 0.22) 50%, transparent 78%);
+  --mac-glass-fill: linear-gradient(150deg, rgba(198, 212, 255, 0.125) 0%, rgba(158, 172, 245, 0.05) 48%, rgba(255, 255, 255, 0.024) 100%);
+  --mac-glass-fill-hover: linear-gradient(150deg, rgba(212, 224, 255, 0.175) 0%, rgba(172, 186, 255, 0.075) 48%, rgba(255, 255, 255, 0.044) 100%);
+  --mac-glass-sidebar: linear-gradient(180deg, rgba(172, 190, 255, 0.082) 0%, rgba(124, 140, 232, 0.032) 55%, rgba(196, 192, 255, 0.085) 100%);
+  --mac-glass-rim: linear-gradient(135deg, rgba(216, 228, 255, 0.5) 0%, rgba(172, 190, 255, 0.14) 38%, rgba(186, 146, 255, 0.06) 68%, rgba(222, 198, 255, 0.34) 100%);
+  --mac-accent-glow: rgba(152, 174, 255, 0.28);
+  --mac-logo-stage-bg: radial-gradient(ellipse 92% 86% at 50% 44%, rgba(48, 50, 128, 0.26) 0%, rgba(14, 16, 52, 0.44) 100%);
+  --mac-logo-mini-bg: radial-gradient(circle at 50% 54%, rgba(60, 62, 144, 0.64) 0%, rgba(14, 18, 54, 0.82) 100%);
+}
+
+body.platform-linux[data-mac-theme="titanium-dusk"] {
+  --mac-grad-base: linear-gradient(
+    180deg,
+    #070506 0%,
+    #130d0e 36%,
+    #2b1b19 62%,
+    #5d3f36 84%,
+    #947669 100%
+  );
+  --mac-orb-1: radial-gradient(circle, rgba(255, 186, 142, 0.26) 0%, rgba(216, 134, 92, 0.07) 46%, transparent 72%);
+  --mac-orb-2: radial-gradient(circle, rgba(232, 152, 178, 0.19) 0%, rgba(182, 112, 134, 0.05) 48%, transparent 72%);
+  --mac-orb-3: radial-gradient(circle, rgba(255, 228, 198, 0.14) 0%, transparent 68%);
+  --mac-horizon: radial-gradient(ellipse 92% 48% at 58% 106%, rgba(244, 204, 180, 0.45) 0%, rgba(168, 122, 104, 0.22) 50%, transparent 78%);
+  --mac-glass-fill: linear-gradient(150deg, rgba(255, 234, 220, 0.115) 0%, rgba(255, 220, 200, 0.045) 48%, rgba(255, 255, 255, 0.024) 100%);
+  --mac-glass-fill-hover: linear-gradient(150deg, rgba(255, 240, 230, 0.165) 0%, rgba(255, 226, 208, 0.07) 48%, rgba(255, 255, 255, 0.04) 100%);
+  --mac-glass-sidebar: linear-gradient(180deg, rgba(255, 230, 214, 0.076) 0%, rgba(255, 218, 200, 0.028) 54%, rgba(255, 230, 214, 0.075) 100%);
+  --mac-glass-rim: linear-gradient(135deg, rgba(255, 236, 222, 0.48) 0%, rgba(255, 210, 184, 0.13) 38%, rgba(255, 210, 184, 0.05) 68%, rgba(255, 226, 206, 0.3) 100%);
+  --mac-accent-glow: rgba(255, 192, 152, 0.24);
+  --mac-logo-stage-bg: radial-gradient(ellipse 92% 86% at 50% 44%, rgba(96, 62, 50, 0.26) 0%, rgba(30, 18, 16, 0.44) 100%);
+  --mac-logo-mini-bg: radial-gradient(circle at 50% 54%, rgba(112, 74, 60, 0.64) 0%, rgba(30, 18, 16, 0.82) 100%);
+}
+
+body.platform-linux[data-mac-theme="deep-sequoia"] {
+  --mac-grad-base: linear-gradient(
+    180deg,
+    #02080a 0%,
+    #06161b 36%,
+    #0e3039 62%,
+    #295d66 84%,
+    #69959c 100%
+  );
+  --mac-orb-1: radial-gradient(circle, rgba(90, 236, 214, 0.25) 0%, rgba(42, 178, 172, 0.07) 46%, transparent 72%);
+  --mac-orb-2: radial-gradient(circle, rgba(110, 198, 255, 0.2) 0%, rgba(58, 138, 206, 0.06) 48%, transparent 72%);
+  --mac-orb-3: radial-gradient(circle, rgba(176, 248, 234, 0.14) 0%, transparent 68%);
+  --mac-horizon: radial-gradient(ellipse 92% 48% at 58% 106%, rgba(174, 232, 230, 0.45) 0%, rgba(80, 154, 160, 0.22) 50%, transparent 78%);
+  --mac-glass-fill: linear-gradient(150deg, rgba(206, 248, 246, 0.115) 0%, rgba(168, 232, 228, 0.045) 48%, rgba(255, 255, 255, 0.024) 100%);
+  --mac-glass-fill-hover: linear-gradient(150deg, rgba(218, 252, 250, 0.165) 0%, rgba(180, 240, 236, 0.07) 48%, rgba(255, 255, 255, 0.04) 100%);
+  --mac-glass-sidebar: linear-gradient(180deg, rgba(190, 242, 238, 0.076) 0%, rgba(142, 212, 210, 0.03) 54%, rgba(194, 244, 240, 0.076) 100%);
+  --mac-glass-rim: linear-gradient(135deg, rgba(212, 252, 248, 0.48) 0%, rgba(160, 234, 228, 0.13) 38%, rgba(160, 234, 228, 0.05) 68%, rgba(204, 248, 244, 0.3) 100%);
+  --mac-accent-glow: rgba(104, 232, 216, 0.24);
+  --mac-logo-stage-bg: radial-gradient(ellipse 92% 86% at 50% 44%, rgba(26, 86, 94, 0.26) 0%, rgba(8, 28, 34, 0.44) 100%);
+  --mac-logo-mini-bg: radial-gradient(circle at 50% 54%, rgba(34, 102, 110, 0.64) 0%, rgba(8, 28, 34, 0.82) 100%);
+}
+
+body.platform-linux .mac-aurora-orb {
+  filter: blur(36px);
+}
+
+body.platform-linux.mac-showcase .mac-logo-canvas {
+  opacity: 1;
+}
+
+/* ---- Linux Frameless Window Controls: High-Contrast Frosted Glass ---- */
+body.platform-linux .win-ctrl-btn {
+  background: rgba(12, 14, 22, 0.46);
+  backdrop-filter: blur(18px) saturate(165%);
+  -webkit-backdrop-filter: blur(18px) saturate(165%);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  box-shadow:
+    0 4px 12px rgba(0, 0, 0, 0.32),
+    inset 0 1px 0 rgba(255, 255, 255, 0.24);
+  color: rgba(245, 247, 252, 0.9);
+}
+
+body.platform-linux .win-ctrl-btn:hover {
+  background: rgba(255, 255, 255, 0.2);
+  border-color: rgba(255, 255, 255, 0.38);
+  color: #ffffff;
+}
+
+body.platform-linux .win-ctrl-close:hover {
+  background: rgba(255, 69, 58, 0.34);
+  border-color: rgba(255, 105, 97, 0.56);
+  color: #ff8a82;
+}
+
+/* ---- Linux Shell & Translucent Liquid Glass Sidebar ---- */
+body.platform-linux .shell {
+  grid-template-columns: 230px 1fr;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.14);
+}
+
+body.platform-linux .sidebar {
+  background: var(--mac-glass-sidebar);
+  backdrop-filter: blur(26px) saturate(180%) brightness(1.04);
+  -webkit-backdrop-filter: blur(26px) saturate(180%) brightness(1.04);
+  border-right: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow:
+    inset -1px 0 0 rgba(255, 255, 255, 0.08),
+    inset 0 1px 0 rgba(255, 255, 255, 0.14),
+    10px 0 32px rgba(0, 0, 0, 0.24);
+  padding: 28px 14px 18px;
+  transition: opacity 0.45s var(--ease), transform 0.45s var(--ease);
+}
+
+body.platform-linux .brand-mark {
+  background: linear-gradient(155deg, rgba(255, 255, 255, 0.22) 0%, rgba(255, 255, 255, 0.05) 100%);
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  box-shadow:
+    0 8px 20px rgba(0, 0, 0, 0.32),
+    inset 0 1px 0.5px rgba(255, 255, 255, 0.42);
+}
+
+body.platform-linux .nav-btn {
+  border-radius: 12px;
+  color: rgba(245, 245, 250, 0.74);
+}
+
+body.platform-linux .nav-btn:hover {
+  background: rgba(255, 255, 255, 0.085);
+  color: #ffffff;
+}
+
+body.platform-linux .nav-btn.active {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.19) 0%, rgba(255, 255, 255, 0.09) 100%);
+  border-color: rgba(255, 255, 255, 0.24);
+  box-shadow:
+    0 8px 20px -6px rgba(0, 0, 0, 0.35),
+    inset 0 1px 0.5px rgba(255, 255, 255, 0.38),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.06);
+  color: #ffffff;
+}
+
+/* ---- Linux Sidebar Dynamic Tux ↔ Terminal Logo (borderless, directly above Settings) ---- */
+body.platform-linux .mac-sidebar-logo-slot {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 152px;
+  min-height: 118px;
+  margin: 4px 0 6px;
+  padding: 0;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  overflow: visible;
+  cursor: pointer;
+  transition: transform 0.24s var(--ease);
+}
+
+body.platform-linux .mac-sidebar-logo-slot:hover {
+  transform: scale(1.045);
+}
+
+body.platform-linux .mac-sidebar-logo-slot:active {
+  transform: scale(0.97);
+}
+
+body.platform-linux .mac-sidebar-logo-slot canvas {
+  width: 100%;
+  height: 100%;
+  display: block;
+  pointer-events: none;
+}
+
+body.platform-linux .status-dock {
+  background: linear-gradient(160deg, rgba(12, 14, 22, 0.56) 0%, rgba(8, 10, 16, 0.4) 100%);
+  backdrop-filter: blur(24px) saturate(175%);
+  -webkit-backdrop-filter: blur(24px) saturate(175%);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  box-shadow:
+    0 8px 20px -8px rgba(0, 0, 0, 0.4),
+    inset 0 1px 0 rgba(255, 255, 255, 0.28);
+  border-radius: 14px;
+}
+
+body.platform-linux .status-row {
+  color: rgba(255, 255, 255, 0.9);
+  font-weight: 500;
+}
+
+body.platform-linux .status-dot {
+  background: rgba(255, 255, 255, 0.44);
+}
+
+body.platform-linux .ver-link {
+  color: rgba(255, 255, 255, 0.76);
+}
+
+body.platform-linux .ver-link:hover {
+  color: #ffffff;
+  background: rgba(255, 255, 255, 0.14);
+}
+
+/* ---- Linux Main Canvas Spacing (Clearance for Top Controls + Bottom Capsule Dock) ---- */
+body.platform-linux .content {
+  padding: 46px 42px 96px;
+  transition: opacity 0.45s var(--ease), transform 0.45s var(--ease);
+}
+
+body.platform-linux .view {
+  gap: 15px;
+}
+
+body.platform-linux .view-header h2 {
+  font-size: 27px;
+  text-shadow: 0 2px 18px rgba(0, 0, 0, 0.35);
+}
+
+body.platform-linux .muted {
+  color: rgba(235, 238, 248, 0.7);
+}
+
+/* ---- Linux Liquid Glass Capability Strip & Profiles Bar ---- */
+body.platform-linux .spec-strip,
+body.platform-linux .profiles-bar {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.12) 0%, rgba(255, 255, 255, 0.045) 100%);
+  backdrop-filter: blur(24px) saturate(180%);
+  -webkit-backdrop-filter: blur(24px) saturate(180%);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  box-shadow:
+    0 10px 24px -10px rgba(0, 0, 0, 0.4),
+    inset 0 1px 0.5px rgba(255, 255, 255, 0.34);
+  color: rgba(245, 247, 252, 0.86);
+}
+
+/* ---- Linux Liquid Glass Cards & Panels (WebKitGTK-safe 24px blur) ---- */
+body.platform-linux .card,
+body.platform-linux .device-card,
+body.platform-linux .check-item {
+  position: relative;
+  overflow: hidden;
+  background: var(--mac-glass-fill);
+  backdrop-filter: blur(24px) saturate(180%) brightness(1.05);
+  -webkit-backdrop-filter: blur(24px) saturate(180%) brightness(1.05);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 22px;
+  box-shadow:
+    0 22px 44px -18px rgba(0, 0, 0, 0.54),
+    0 4px 14px rgba(0, 0, 0, 0.2),
+    inset 0 1px 0.5px rgba(255, 255, 255, 0.34),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.07);
+}
+
+/* Luminous Specular Refractive Glass Rim */
+body.platform-linux .card::before,
+body.platform-linux .device-card::before,
+body.platform-linux .check-item::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  padding: 1px;
+  background: var(--mac-glass-rim);
+  -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  pointer-events: none;
+  z-index: 2;
+}
+
+/* Cursor-Following Liquid Glass Reflection Sweep */
+body.platform-linux .card::after,
+body.platform-linux .device-card::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: radial-gradient(
+    320px circle at var(--mx, 50%) var(--my, -20%),
+    rgba(255, 255, 255, 0.14),
+    transparent 62%
+  );
+  opacity: 0;
+  transition: opacity 0.28s var(--ease);
+  pointer-events: none;
+  z-index: 1;
+}
+
+body.platform-linux .card:hover::after,
+body.platform-linux .device-card:hover::after {
+  opacity: 1;
+}
+
+body.platform-linux .card > *,
+body.platform-linux .device-card > *,
+body.platform-linux .check-item > * {
+  position: relative;
+  z-index: 3;
+}
+
+body.platform-linux .action-card {
+  min-height: 256px;
+  padding: 22px 24px;
+  gap: 14px;
+}
+
+body.platform-linux .action-card:hover,
+body.platform-linux .device-card:hover {
+  transform: translateY(-3px);
+  background: var(--mac-glass-fill-hover);
+  border-color: rgba(255, 255, 255, 0.24);
+  box-shadow:
+    0 28px 54px -18px rgba(0, 0, 0, 0.6),
+    0 6px 18px rgba(0, 0, 0, 0.25),
+    0 0 28px -10px var(--mac-accent-glow),
+    inset 0 1px 0.5px rgba(255, 255, 255, 0.44),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.09);
+}
+
+body.platform-linux .card.highlight {
+  background: linear-gradient(155deg, rgba(255, 255, 255, 0.16) 0%, rgba(255, 255, 255, 0.065) 100%);
+  border-color: rgba(255, 255, 255, 0.28);
+}
+
+body.platform-linux .medallion {
+  background: linear-gradient(150deg, rgba(255, 255, 255, 0.24) 0%, rgba(255, 255, 255, 0.06) 100%);
+  border: 1px solid rgba(255, 255, 255, 0.26);
+  box-shadow:
+    0 10px 22px rgba(0, 0, 0, 0.28),
+    inset 0 1px 0.5px rgba(255, 255, 255, 0.48);
+  border-radius: 14px;
+}
+
+/* ---- Linux Glass Inputs, Buttons & Controls ---- */
+body.platform-linux input[type="text"],
+body.platform-linux input[type="password"],
+body.platform-linux input[type="number"],
+body.platform-linux textarea,
+body.platform-linux .input-select,
+body.platform-linux .code-block {
+  background: rgba(8, 10, 16, 0.44);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.28), 0 1px 0 rgba(255, 255, 255, 0.08);
+  border-radius: 12px;
+}
+
+body.platform-linux input:focus,
+body.platform-linux textarea:focus,
+body.platform-linux .input-select:focus {
+  background: rgba(10, 12, 20, 0.56);
+  border-color: rgba(255, 255, 255, 0.42);
+  box-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.25), 0 0 0 3px rgba(255, 255, 255, 0.12);
+}
+
+body.platform-linux .btn {
+  border-radius: 12px;
+}
+
+body.platform-linux .btn.primary {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.96) 0%, rgba(232, 235, 244, 0.9) 100%);
+  color: #0b0c10;
+  border-color: rgba(255, 255, 255, 0.65);
+  box-shadow:
+    0 10px 24px -6px rgba(0, 0, 0, 0.42),
+    inset 0 1px 0 #ffffff;
+}
+
+body.platform-linux .btn.primary:hover {
+  background: linear-gradient(180deg, #ffffff 0%, #f0f2f8 100%);
+  box-shadow:
+    0 12px 28px -6px rgba(0, 0, 0, 0.5),
+    0 0 20px -4px rgba(255, 255, 255, 0.35),
+    inset 0 1px 0 #ffffff;
+}
+
+body.platform-linux .btn.secondary {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.15) 0%, rgba(255, 255, 255, 0.065) 100%);
+  backdrop-filter: blur(16px) saturate(165%);
+  -webkit-backdrop-filter: blur(16px) saturate(165%);
+  border-color: rgba(255, 255, 255, 0.2);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.3);
+}
+
+body.platform-linux .btn.secondary:hover {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.22) 0%, rgba(255, 255, 255, 0.11) 100%);
+  border-color: rgba(255, 255, 255, 0.32);
+}
+
+body.platform-linux .segmented {
+  background: rgba(10, 12, 18, 0.36);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 12px;
+}
+
+body.platform-linux .toast {
+  background: linear-gradient(155deg, rgba(255, 255, 255, 0.18) 0%, rgba(28, 30, 40, 0.68) 100%);
+  backdrop-filter: blur(26px) saturate(190%);
+  -webkit-backdrop-filter: blur(26px) saturate(190%);
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  border-radius: 999px;
+  padding: 10px 18px;
+  bottom: 84px;
+}
+
+/* ---- Linux Floating Liquid Glass Capsule Dock (no gradient transition) ---- */
+body.platform-linux .mac-glass-dock {
+  position: fixed;
+  left: calc(230px + (100% - 230px) / 2);
+  bottom: 18px;
+  transform: translateX(-50%);
+  z-index: 40;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 11px;
+  border-radius: 999px;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.2) 0%, rgba(235, 238, 248, 0.1) 100%);
+  backdrop-filter: blur(28px) saturate(195%) brightness(1.08);
+  -webkit-backdrop-filter: blur(28px) saturate(195%) brightness(1.08);
+  border: 1px solid rgba(255, 255, 255, 0.3);
+  box-shadow:
+    0 18px 40px -10px rgba(0, 0, 0, 0.54),
+    0 4px 12px rgba(0, 0, 0, 0.24),
+    inset 0 1px 1px rgba(255, 255, 255, 0.5),
+    inset 0 -1px 1px rgba(255, 255, 255, 0.1);
+  transition: left 0.45s var(--ease), transform 0.35s var(--ease), border-color 0.25s var(--ease);
+}
+
+body.platform-linux .mac-glass-dock:hover {
+  border-color: rgba(255, 255, 255, 0.44);
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.25) 0%, rgba(235, 238, 248, 0.13) 100%);
+}
+
+body.platform-linux .dock-mini-stage {
+  transition: none;
+}
+
+/* ---- Linux Showcase Mode (Full-Stage 60fps Tux ↔ Terminal Logo Preview) ---- */
+body.platform-linux .mac-showcase-overlay {
+  display: flex;
+  position: fixed;
+  inset: 0;
+  z-index: 25;
+  align-items: flex-end;
+  padding: 0 48px 92px 48px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.45s var(--ease);
+}
+
+body.platform-linux.mac-showcase .mac-showcase-overlay {
+  opacity: 1;
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+body.platform-linux.mac-showcase .content {
+  opacity: 0;
+  transform: translateY(-14px) scale(0.985);
+  pointer-events: none;
+}
+
+body.platform-linux.mac-showcase .sidebar {
+  opacity: 0;
+  transform: translateX(-14px);
+  pointer-events: none;
+}
+
+body.platform-linux.mac-showcase .mac-glass-dock {
+  left: 50%;
+}
