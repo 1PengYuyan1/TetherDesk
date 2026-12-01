@@ -1173,6 +1173,7 @@ const WINDOWS_RUN_KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\R
 #[cfg(target_os = "windows")]
 const WINDOWS_RUN_VALUE: &str = "TetherDesk";
 
+#[cfg(not(target_os = "windows"))]
 fn autostart_file_path() -> Option<PathBuf> {
     let home = dirs::home_dir()?;
     if cfg!(target_os = "macos") {
@@ -1188,12 +1189,12 @@ fn is_autostart_enabled() -> bool {
     #[cfg(target_os = "windows")]
     {
         use std::os::windows::process::CommandExt;
-        return StdCommand::new("reg")
+        StdCommand::new("reg")
             .args(["query", WINDOWS_RUN_KEY, "/v", WINDOWS_RUN_VALUE])
             .creation_flags(0x0800_0000)
             .output()
             .map(|o| o.status.success())
-            .unwrap_or(false);
+            .unwrap_or(false)
     }
     #[cfg(not(target_os = "windows"))]
     {
@@ -1201,6 +1202,7 @@ fn is_autostart_enabled() -> bool {
     }
 }
 
+#[cfg_attr(target_os = "windows", allow(dead_code))]
 fn resolve_linux_autostart_exec(
     appimage_env: Option<PathBuf>,
     home_dir: Option<&Path>,
@@ -1220,6 +1222,7 @@ fn resolve_linux_autostart_exec(
         .unwrap_or_else(|| "tether-desktop".into())
 }
 
+#[cfg_attr(target_os = "windows", allow(dead_code))]
 fn render_linux_autostart_desktop(exec_path: &str) -> String {
     let quoted_exec = if exec_path.contains(' ') {
         format!("\"{exec_path}\"")
@@ -1267,7 +1270,7 @@ fn set_os_autostart(enabled: bool) -> Result<(), String> {
                 String::from_utf8_lossy(&out.stderr).trim()
             ));
         }
-        return Ok(());
+        Ok(())
     }
 
     #[cfg(not(target_os = "windows"))]

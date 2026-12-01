@@ -47,6 +47,7 @@ impl IdeKind {
         }
     }
 
+    #[cfg(target_os = "macos")]
     fn macos_app_names(&self) -> &'static [&'static str] {
         match self {
             Self::VsCode => &["Visual Studio Code.app"],
