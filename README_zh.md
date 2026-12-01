@@ -25,7 +25,7 @@
 | :---: | :---: |
 | ![创建与加入网络](docs/screenshots/02-devices-onboarding.png) | ![临时协助](docs/screenshots/03-quick-assist.png) |
 
-### 设置（中英双语 · 全平台开机自启 · SHA-256 校验自动更新）
+### 设置（macOS 液态玻璃与渐变主题 · 中英双语 · 全平台开机自启 · 自动更新）
 
 ![TetherDesk 设置](docs/screenshots/04-settings.png)
 

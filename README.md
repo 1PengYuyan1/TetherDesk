@@ -25,7 +25,7 @@
 | :---: | :---: |
 | ![Create and Join Mesh](docs/screenshots/02-devices-onboarding.png) | ![Quick Assist](docs/screenshots/03-quick-assist.png) |
 
-### Settings (Bilingual · Launch at Login · SHA-256 Verified Auto-Update)
+### Settings (macOS Liquid Glass & Gradient Themes · Bilingual · Launch at Login · Auto-Update)
 
 ![TetherDesk Settings](docs/screenshots/04-settings.png)
 

@@ -959,14 +959,12 @@ body.platform-macos[data-mac-theme="deep-sequoia"] {
   position: absolute;
   inset: 0;
   background: var(--mac-grad-base);
-  transition: background 0.65s var(--ease);
 }
 
 .mac-horizon-mist {
   position: absolute;
   inset: 0;
   background: var(--mac-horizon);
-  transition: background 0.65s var(--ease);
 }
 
 .mac-aurora-orb {
