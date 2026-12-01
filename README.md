@@ -3,7 +3,8 @@
 **免买中继服务器、零代理冲突、一键把个人和团队的多台设备组成加密 P2P 直连网络**，同时打通 **RustDesk 满速 IP 直连（21118）** 与 **SSH / IDE（Antigravity / VS Code / Cursor）远程开发**，并内置**免提权临时一键远程协助**模式。
 
 - **开源协议**：MIT
-- **下载安装**：前往 [GitHub Releases](https://github.com/1PengYuyan1/TetherDesk/releases) 获取 macOS (`.dmg`) / Linux (`.AppImage`) / Windows (`.msi`) 桌面客户端与全平台 CLI
+- **下载安装**：前往 [GitHub Releases](https://github.com/1PengYuyan1/TetherDesk/releases) 获取 macOS (`.dmg`) / Ubuntu & Linux (`.deb` / `.AppImage`) / Windows (`.msi`) 桌面客户端与全平台 CLI
+- **前置搭配**：远程桌面需配合开源客户端 [RustDesk](https://rustdesk.com/)（见下方[三端一键安装命令](#0-前置依赖一键安装-rustdesk)）
 - **架构演进**：Rust Cargo Workspace（`tether-core` 纯库 + `tether-cli` 单二进制 + Tauri v2 桌面端与系统托盘）
 
 ---
@@ -70,7 +71,31 @@ flowchart LR
 
 ## 快速开始
 
-### 方式一：官方一键安装（CLI）
+### 0. 前置依赖：一键安装 RustDesk
+
+TetherDesk 负责**免服务器加密 P2P 组网与抗代理直连通道**，远程桌面画面需配合开源客户端 **RustDesk** 使用（无需自建 RustDesk 服务器）：
+
+- **RustDesk 官网**：https://rustdesk.com/
+- **RustDesk 官方下载页（GitHub Releases）**：https://github.com/rustdesk/rustdesk/releases/latest
+
+各平台终端一键安装命令：
+
+- **macOS（Homebrew）**
+  ```bash
+  brew install --cask rustdesk
+  ```
+- **Ubuntu / Debian（自动匹配 `x86_64` / `aarch64` 最新官方 `.deb`）**
+  ```bash
+  ARCH=$(uname -m) && URL=$(curl -fsSL https://api.github.com/repos/rustdesk/rustdesk/releases/latest | grep -oE "https://[^\"]+/rustdesk-[0-9.]+-${ARCH}\.deb" | head -n 1) && curl -fSL "$URL" -o /tmp/rustdesk.deb && sudo apt install -y /tmp/rustdesk.deb && rm -f /tmp/rustdesk.deb
+  ```
+- **Windows（PowerShell / 终端，Winget）**
+  ```powershell
+  winget install --id RustDesk.RustDesk -e
+  ```
+
+> 提示：被控端安装完 RustDesk 后只需按系统提示授予权限并设置访问密码；TetherDesk 会自动无损开启直连监听（`direct-server = 'Y'`），**绝不修改你的 RustDesk 密码**。
+
+### 方式一：官方一键安装（TetherDesk CLI）
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/1PengYuyan1/TetherDesk/main/scripts/install.sh | bash
