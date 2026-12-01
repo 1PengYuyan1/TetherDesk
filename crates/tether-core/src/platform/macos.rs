@@ -103,6 +103,9 @@ impl PlatformAdapter for MacOsPlatform {
                         inner_bin.display()
                     ))
                 })?;
+                // Explicitly bring the existing RustDesk window to the foreground on macOS
+                // (spawning the inner binary opens the session tab but may stay behind TetherDesk).
+                let _ = Command::new("open").args(["-a", "RustDesk"]).status();
                 return Ok(());
             }
         }
