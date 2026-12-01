@@ -3,7 +3,26 @@
 **免买中继服务器、零代理冲突、一键把个人和团队的多台设备组成加密 P2P 直连网络**，同时打通 **RustDesk 满速 IP 直连（21118）** 与 **SSH / IDE（Antigravity / VS Code / Cursor）远程开发**，并内置**免提权临时一键远程协助**模式。
 
 - **开源协议**：MIT
-- **架构演进**：Rust Cargo Workspace（`tether-core` 纯库无终端耦合 + `tether-cli` 单二进制），为 Phase 2 Tauri v2 桌面端零重写铺路。
+- **下载安装**：前往 [GitHub Releases](https://github.com/1PengYuyan1/TetherDesk/releases) 获取 macOS (`.dmg`) / Linux (`.AppImage`) / Windows (`.msi`) 桌面客户端与全平台 CLI
+- **架构演进**：Rust Cargo Workspace（`tether-core` 纯库 + `tether-cli` 单二进制 + Tauri v2 桌面端与系统托盘）
+
+---
+
+## 界面预览
+
+### 我的设备（加密 P2P 直连 · 一键 RustDesk & SSH）
+
+![TetherDesk 我的设备 - P2P 直连](docs/screenshots/01-devices-connected.png)
+
+### 一键创建 / 加入网络 & 临时协助
+
+| 创建 / 加入专属网络 | 免提权临时协助（关窗自动清理） |
+| :---: | :---: |
+| ![创建与加入网络](docs/screenshots/02-devices-onboarding.png) | ![临时协助](docs/screenshots/03-quick-assist.png) |
+
+### 设置（中英双语 · 开机自启 · 自动更新 · GitHub Releases）
+
+![TetherDesk 设置](docs/screenshots/04-settings.png)
 
 ---
 
