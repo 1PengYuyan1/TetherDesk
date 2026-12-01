@@ -915,7 +915,76 @@ document.getElementById("btn-open-releases").onclick = () => openExternal(RELEAS
 document.getElementById("btn-sidebar-releases").onclick = () => openExternal(RELEASES_URL);
 document.getElementById("btn-open-repo").onclick = () => openExternal(REPO_URL);
 
+// ===== LINUX FRAMELESS WINDOW CHROME =====
+function updateMaximizeIcon(isMaximized) {
+  document.body.classList.toggle("window-maximized", Boolean(isMaximized));
+  document.getElementById("icon-win-max")?.classList.toggle("hidden", Boolean(isMaximized));
+  document.getElementById("icon-win-restore")?.classList.toggle("hidden", !isMaximized);
+}
+
+async function initPlatformChrome() {
+  if (!invoke) return;
+  try {
+    const info = await invoke("get_platform_info");
+    if (!info || !info.custom_titlebar) return;
+
+    document.body.classList.add("platform-linux");
+
+    document.getElementById("btn-win-min")?.addEventListener("click", () => {
+      invoke("window_minimize").catch(() => {});
+    });
+
+    document.getElementById("btn-win-max")?.addEventListener("click", async () => {
+      try {
+        const maximized = await invoke("window_toggle_maximize");
+        updateMaximizeIcon(maximized);
+      } catch {
+        // ignore
+      }
+    });
+
+    document.getElementById("btn-win-close")?.addEventListener("click", () => {
+      invoke("window_close").catch(() => {});
+    });
+
+    const syncMaximizeState = () => {
+      const win = window.__TAURI__?.window?.getCurrentWindow?.();
+      if (win?.isMaximized) {
+        win.isMaximized().then(updateMaximizeIcon).catch(() => {});
+      }
+    };
+    window.addEventListener("resize", syncMaximizeState);
+    syncMaximizeState();
+
+    const RESIZE_DIR_MAP = {
+      n: "North",
+      s: "South",
+      e: "East",
+      w: "West",
+      ne: "NorthEast",
+      nw: "NorthWest",
+      se: "SouthEast",
+      sw: "SouthWest",
+    };
+
+    document.querySelectorAll(".linux-resize-handle").forEach((handle) => {
+      handle.addEventListener("mousedown", (e) => {
+        if (e.button !== 0) return;
+        const direction = RESIZE_DIR_MAP[handle.dataset.resizeDir];
+        const win = window.__TAURI__?.window?.getCurrentWindow?.();
+        if (direction && win?.startResizeDragging) {
+          e.preventDefault();
+          win.startResizeDragging(direction).catch(() => {});
+        }
+      });
+    });
+  } catch {
+    // Non-Tauri browser preview
+  }
+}
+
 // Boot
+initPlatformChrome();
 loadSettings();
 refreshOverview(false);
 setInterval(() => refreshOverview(false), 5000);

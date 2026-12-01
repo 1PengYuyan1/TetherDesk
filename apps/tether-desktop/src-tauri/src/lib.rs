@@ -1,5 +1,5 @@
-use std::path::PathBuf;
-use std::process::Command as StdCommand;
+use std::path::{Path, PathBuf};
+use std::process::{Command as StdCommand, Stdio};
 use std::sync::Mutex;
 use std::time::Duration;
 
@@ -7,7 +7,7 @@ use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Manager, RunEvent, State, WindowEvent};
+use tauri::{AppHandle, Manager, RunEvent, State, WebviewWindow, WindowEvent};
 
 use tether_core::config::{
     first_host_ip, generate_network_credentials, pick_free_subnet, NetworkConfig, RuntimeMode,
@@ -517,6 +517,54 @@ fn stop_mesh() -> Result<bool, String> {
     easytier::stop_mesh_daemon(&cfg).map_err(|e| e.to_string())
 }
 
+const LINUX_SSH_TERMINALS: &[(&str, &[&str])] = &[
+    ("gnome-terminal", &["--", "ssh"]),
+    ("ptyxis", &["--", "ssh"]),
+    ("konsole", &["-e", "ssh"]),
+    ("kitty", &["ssh"]),
+    ("alacritty", &["-e", "ssh"]),
+    ("x-terminal-emulator", &["-e", "ssh"]),
+];
+
+fn find_executable_in_path(program: &str) -> Option<PathBuf> {
+    let path_var = std::env::var_os("PATH")?;
+    for dir in std::env::split_paths(&path_var) {
+        let candidate = dir.join(program);
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+    }
+    None
+}
+
+fn select_linux_terminal_command<F>(target: &str, mut exists: F) -> Option<(String, Vec<String>)>
+where
+    F: FnMut(&str) -> bool,
+{
+    for (bin, prefix_args) in LINUX_SSH_TERMINALS {
+        if exists(bin) {
+            let mut args: Vec<String> = prefix_args.iter().map(|s| (*s).to_string()).collect();
+            args.push(target.to_string());
+            return Some(((*bin).to_string(), args));
+        }
+    }
+    None
+}
+
+fn spawn_detached(program: &str, args: &[&str]) -> Result<(), std::io::Error> {
+    let mut cmd = StdCommand::new(program);
+    cmd.args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        cmd.process_group(0);
+    }
+    cmd.spawn().map(|_| ())
+}
+
 #[tauri::command]
 fn open_device(target: String, via_ssh: bool) -> Result<String, String> {
     if via_ssh {
@@ -532,6 +580,18 @@ fn open_device(target: String, via_ssh: bool) -> Result<String, String> {
                     .spawn()
                     .map_err(|e| format!("failed to launch Terminal: {e}"))?;
                 Ok(format!("Opened Terminal SSH to {target}"))
+            }
+            OsKind::Linux => {
+                let (bin, args) = select_linux_terminal_command(&target, |p| {
+                    find_executable_in_path(p).is_some()
+                })
+                .ok_or_else(|| {
+                    "No supported terminal emulator found (checked gnome-terminal, ptyxis, konsole, kitty, alacritty, x-terminal-emulator)".to_string()
+                })?;
+                let arg_refs: Vec<&str> = args.iter().map(String::as_str).collect();
+                spawn_detached(&bin, &arg_refs)
+                    .map_err(|e| format!("failed to launch SSH terminal `{bin}`: {e}"))?;
+                Ok(format!("Opened SSH terminal ({bin}) to {target}"))
             }
             _ => {
                 StdCommand::new("x-terminal-emulator")
@@ -898,6 +958,36 @@ fn is_autostart_enabled() -> bool {
     autostart_file_path().map(|p| p.exists()).unwrap_or(false)
 }
 
+fn resolve_linux_autostart_exec(
+    appimage_env: Option<PathBuf>,
+    home_dir: Option<&Path>,
+    current_exe: Option<PathBuf>,
+) -> String {
+    if let Some(appimage) = appimage_env.filter(|p| p.is_file()) {
+        return appimage.to_string_lossy().to_string();
+    }
+    if let Some(home) = home_dir {
+        let deployed = home.join(".local/bin/tether-desktop");
+        if deployed.is_file() {
+            return deployed.to_string_lossy().to_string();
+        }
+    }
+    current_exe
+        .map(|p| p.to_string_lossy().to_string())
+        .unwrap_or_else(|| "tether-desktop".into())
+}
+
+fn render_linux_autostart_desktop(exec_path: &str) -> String {
+    let quoted_exec = if exec_path.contains(' ') {
+        format!("\"{exec_path}\"")
+    } else {
+        exec_path.to_string()
+    };
+    format!(
+        "[Desktop Entry]\nType=Application\nVersion=1.0\nName=TetherDesk\nComment=Encrypted P2P Mesh & Direct RustDesk\nExec={quoted_exec}\nIcon=tetherdesk\nTerminal=false\nStartupWMClass=tether-desktop\nX-GNOME-Autostart-enabled=true\n"
+    )
+}
+
 fn set_os_autostart(enabled: bool) -> Result<(), String> {
     let Some(path) = autostart_file_path() else {
         return Ok(());
@@ -943,12 +1033,11 @@ fn set_os_autostart(enabled: bool) -> Result<(), String> {
         std::fs::write(&path, plist)
             .map_err(|e| format!("failed to enable macOS autostart: {e}"))?;
     } else if cfg!(target_os = "linux") {
-        let exe = std::env::current_exe()
-            .map(|p| p.to_string_lossy().to_string())
-            .unwrap_or_else(|_| "tether-desktop".into());
-        let desktop = format!(
-            "[Desktop Entry]\nType=Application\nName=TetherDesk\nExec={exe}\nX-GNOME-Autostart-enabled=true\n"
-        );
+        let appimage = std::env::var_os("APPIMAGE").map(PathBuf::from);
+        let home = dirs::home_dir();
+        let exe =
+            resolve_linux_autostart_exec(appimage, home.as_deref(), std::env::current_exe().ok());
+        let desktop = render_linux_autostart_desktop(&exe);
         std::fs::write(&path, desktop)
             .map_err(|e| format!("failed to enable Linux autostart: {e}"))?;
     }
@@ -1019,6 +1108,46 @@ fn parse_semver_tuple(v: &str) -> (u64, u64, u64) {
     )
 }
 
+fn arch_match_tokens(arch: &str) -> &'static [&'static str] {
+    match arch {
+        "aarch64" => &["aarch64", "arm64"],
+        "x86_64" => &["amd64", "x86_64", "x64"],
+        _ => &["amd64", "x86_64", "x64"],
+    }
+}
+
+fn pick_release_asset<'a>(
+    assets: &'a [serde_json::Value],
+    os: &str,
+    arch: &str,
+) -> Option<&'a serde_json::Value> {
+    let preferred_exts: &[&str] = match os {
+        "macos" => &[".dmg"],
+        "windows" => &[".msi", ".exe"],
+        _ => &[".AppImage", ".deb"],
+    };
+    let arch_tokens = arch_match_tokens(arch);
+
+    for ext in preferred_exts {
+        if let Some(asset) = assets.iter().find(|a| {
+            let n = a.get("name").and_then(|v| v.as_str()).unwrap_or("");
+            let lower = n.to_ascii_lowercase();
+            n.ends_with(ext) && arch_tokens.iter().any(|tok| lower.contains(tok))
+        }) {
+            return Some(asset);
+        }
+    }
+    for ext in preferred_exts {
+        if let Some(asset) = assets.iter().find(|a| {
+            let n = a.get("name").and_then(|v| v.as_str()).unwrap_or("");
+            n.ends_with(ext)
+        }) {
+            return Some(asset);
+        }
+    }
+    None
+}
+
 #[tauri::command]
 async fn check_for_updates() -> Result<UpdateCheckResult, String> {
     let current = env!("CARGO_PKG_VERSION").to_string();
@@ -1068,37 +1197,13 @@ async fn check_for_updates() -> Result<UpdateCheckResult, String> {
         .and_then(|v| v.as_str())
         .map(|s| s.chars().take(400).collect::<String>());
 
-    let preferred_ext = if cfg!(target_os = "macos") {
-        ".dmg"
-    } else if cfg!(target_os = "windows") {
-        ".msi"
-    } else {
-        ".AppImage"
-    };
-    let arch_hint = if std::env::consts::ARCH == "aarch64" {
-        "aarch64"
-    } else {
-        "x64"
-    };
-
     let assets = json
         .get("assets")
         .and_then(|v| v.as_array())
         .cloned()
         .unwrap_or_default();
 
-    let picked = assets
-        .iter()
-        .find(|a| {
-            let n = a.get("name").and_then(|v| v.as_str()).unwrap_or("");
-            n.ends_with(preferred_ext) && n.contains(arch_hint)
-        })
-        .or_else(|| {
-            assets.iter().find(|a| {
-                let n = a.get("name").and_then(|v| v.as_str()).unwrap_or("");
-                n.ends_with(preferred_ext)
-            })
-        });
+    let picked = pick_release_asset(&assets, std::env::consts::OS, std::env::consts::ARCH);
 
     let download_url = picked
         .and_then(|a| a.get("browser_download_url"))
@@ -1122,6 +1227,38 @@ async fn check_for_updates() -> Result<UpdateCheckResult, String> {
     })
 }
 
+async fn download_official_asset(url: &str, default_name: &str) -> Result<PathBuf, String> {
+    let dl_dir = dirs::download_dir()
+        .or_else(dirs::home_dir)
+        .ok_or_else(|| "Cannot determine Downloads folder".to_string())?;
+    std::fs::create_dir_all(&dl_dir).map_err(|e| e.to_string())?;
+    let fname = url
+        .rsplit('/')
+        .next()
+        .filter(|s| !s.is_empty())
+        .unwrap_or(default_name);
+    let target_path = dl_dir.join(fname);
+
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(180))
+        .user_agent("TetherDesk-Updater/0.2")
+        .build()
+        .map_err(|e| e.to_string())?;
+    let bytes = client
+        .get(url)
+        .send()
+        .await
+        .map_err(|e| e.to_string())?
+        .error_for_status()
+        .map_err(|e| e.to_string())?
+        .bytes()
+        .await
+        .map_err(|e| e.to_string())?;
+
+    std::fs::write(&target_path, &bytes).map_err(|e| e.to_string())?;
+    Ok(target_path)
+}
+
 #[tauri::command]
 async fn perform_update(
     download_url: Option<String>,
@@ -1132,31 +1269,27 @@ async fn perform_update(
             return Err("Refusing non-official update URL".into());
         }
         if cfg!(target_os = "macos") && url.ends_with(".dmg") {
-            let dl_dir = dirs::download_dir()
-                .or_else(dirs::home_dir)
-                .ok_or_else(|| "Cannot determine Downloads folder".to_string())?;
-            let fname = url.rsplit('/').next().unwrap_or("TetherDesk-update.dmg");
-            let target_path = dl_dir.join(fname);
-
-            let client = reqwest::Client::builder()
-                .timeout(Duration::from_secs(180))
-                .user_agent("TetherDesk-Updater/0.2")
-                .build()
-                .map_err(|e| e.to_string())?;
-            let bytes = client
-                .get(&url)
-                .send()
-                .await
-                .map_err(|e| e.to_string())?
-                .error_for_status()
-                .map_err(|e| e.to_string())?
-                .bytes()
-                .await
-                .map_err(|e| e.to_string())?;
-
-            std::fs::write(&target_path, &bytes).map_err(|e| e.to_string())?;
+            let target_path = download_official_asset(&url, "TetherDesk-update.dmg").await?;
             let _ = StdCommand::new("open").arg(&target_path).spawn();
             return Ok(format!("Downloaded and opened {}", target_path.display()));
+        }
+        if cfg!(target_os = "linux") && (url.ends_with(".AppImage") || url.ends_with(".deb")) {
+            let fallback = if url.ends_with(".deb") {
+                "TetherDesk-update.deb"
+            } else {
+                "TetherDesk-update.AppImage"
+            };
+            let target_path = download_official_asset(&url, fallback).await?;
+            #[cfg(unix)]
+            if url.ends_with(".AppImage") {
+                use std::os::unix::fs::PermissionsExt;
+                let _ =
+                    std::fs::set_permissions(&target_path, std::fs::Permissions::from_mode(0o755));
+            }
+            if let Some(parent) = target_path.parent() {
+                let _ = spawn_detached("xdg-open", &[&parent.to_string_lossy()]);
+            }
+            return Ok(format!("Downloaded installer to {}", target_path.display()));
         }
         open_external_url(url)?;
         return Ok("Opened official installer download in browser".into());
@@ -1180,10 +1313,7 @@ fn open_external_url(url: String) -> Result<(), String> {
     }
     #[cfg(target_os = "linux")]
     {
-        StdCommand::new("xdg-open")
-            .arg(&url)
-            .spawn()
-            .map_err(|e| e.to_string())?;
+        spawn_detached("xdg-open", &[&url]).map_err(|e| e.to_string())?;
     }
     #[cfg(target_os = "windows")]
     {
@@ -1193,6 +1323,42 @@ fn open_external_url(url: String) -> Result<(), String> {
             .map_err(|e| e.to_string())?;
     }
     Ok(())
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct PlatformInfo {
+    os: String,
+    custom_titlebar: bool,
+}
+
+#[tauri::command]
+fn get_platform_info() -> PlatformInfo {
+    PlatformInfo {
+        os: std::env::consts::OS.to_string(),
+        custom_titlebar: cfg!(target_os = "linux"),
+    }
+}
+
+#[tauri::command]
+fn window_minimize(window: WebviewWindow) -> Result<(), String> {
+    window.minimize().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn window_toggle_maximize(window: WebviewWindow) -> Result<bool, String> {
+    let maximized = window.is_maximized().map_err(|e| e.to_string())?;
+    if maximized {
+        window.unmaximize().map_err(|e| e.to_string())?;
+        Ok(false)
+    } else {
+        window.maximize().map_err(|e| e.to_string())?;
+        Ok(true)
+    }
+}
+
+#[tauri::command]
+fn window_close(window: WebviewWindow) -> Result<(), String> {
+    window.hide().map_err(|e| e.to_string())
 }
 
 fn show_main_window(app: &AppHandle) {
@@ -1262,6 +1428,14 @@ pub fn run() {
                 tray_builder = tray_builder.icon(icon.clone());
             }
             let _tray = tray_builder.build(app)?;
+
+            // On Linux/GTK, disable the heavy native grey titlebar so TetherDesk renders
+            // the unified Apple dark frosted-glass frameless chrome (macOS keeps native Overlay).
+            #[cfg(target_os = "linux")]
+            if let Some(win) = app.get_webview_window("main") {
+                let _ = win.set_decorations(false);
+            }
+
             show_main_window(app.handle());
             Ok(())
         })
@@ -1291,6 +1465,10 @@ pub fn run() {
             check_for_updates,
             perform_update,
             open_external_url,
+            get_platform_info,
+            window_minimize,
+            window_toggle_maximize,
+            window_close,
         ])
         .build(tauri::generate_context!())
         .expect("error while building TetherDesk Tauri application");
@@ -1300,4 +1478,65 @@ pub fn run() {
             app_handle.state::<AppState>().teardown_assist();
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn selects_linux_ssh_terminal_by_priority() {
+        let res = select_linux_terminal_command("tether-dev", |b| {
+            b == "ptyxis" || b == "x-terminal-emulator"
+        })
+        .expect("should pick ptyxis over x-terminal-emulator");
+        assert_eq!(res.0, "ptyxis");
+        assert_eq!(res.1, vec!["--", "ssh", "tether-dev"]);
+
+        let gnome = select_linux_terminal_command("tether-dev", |b| b == "gnome-terminal")
+            .expect("should pick gnome-terminal");
+        assert_eq!(gnome.0, "gnome-terminal");
+        assert_eq!(gnome.1, vec!["--", "ssh", "tether-dev"]);
+
+        let kitty = select_linux_terminal_command("tether-dev", |b| b == "kitty")
+            .expect("should pick kitty");
+        assert_eq!(kitty.0, "kitty");
+        assert_eq!(kitty.1, vec!["ssh", "tether-dev"]);
+
+        assert!(select_linux_terminal_command("tether-dev", |_| false).is_none());
+    }
+
+    #[test]
+    fn picks_linux_appimage_and_deb_assets_for_arch() {
+        let assets = vec![
+            serde_json::json!({
+                "name": "TetherDesk_0.3.0_amd64.deb",
+                "browser_download_url": "https://github.com/1PengYuyan1/TetherDesk/releases/download/v0.3.0/TetherDesk_0.3.0_amd64.deb"
+            }),
+            serde_json::json!({
+                "name": "TetherDesk_0.3.0_amd64.AppImage",
+                "browser_download_url": "https://github.com/1PengYuyan1/TetherDesk/releases/download/v0.3.0/TetherDesk_0.3.0_amd64.AppImage"
+            }),
+        ];
+        let picked = pick_release_asset(&assets, "linux", "x86_64").unwrap();
+        assert_eq!(picked["name"], "TetherDesk_0.3.0_amd64.AppImage");
+
+        let deb_only = vec![assets[0].clone()];
+        let picked_deb = pick_release_asset(&deb_only, "linux", "x86_64").unwrap();
+        assert_eq!(picked_deb["name"], "TetherDesk_0.3.0_amd64.deb");
+    }
+
+    #[test]
+    fn renders_linux_autostart_desktop_entry() {
+        let entry = render_linux_autostart_desktop("/home/ubuntu/.local/bin/tether-desktop");
+        assert!(entry.contains("Exec=/home/ubuntu/.local/bin/tether-desktop"));
+        assert!(entry.contains("Icon=tetherdesk"));
+        assert!(entry.contains("X-GNOME-Autostart-enabled=true"));
+    }
+
+    #[test]
+    fn compares_semver_tuples() {
+        assert!(parse_semver_tuple("v0.3.0") > parse_semver_tuple("0.2.0"));
+        assert_eq!(parse_semver_tuple("v0.2.0"), parse_semver_tuple("0.2.0"));
+    }
 }

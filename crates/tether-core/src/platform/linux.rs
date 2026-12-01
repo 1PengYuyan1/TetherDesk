@@ -1,6 +1,6 @@
 use std::net::{IpAddr, Ipv4Addr};
 use std::path::PathBuf;
-use std::process::Command;
+use std::process::{Command, Stdio};
 
 use ipnet::Ipv4Net;
 
@@ -71,7 +71,11 @@ impl PlatformAdapter for LinuxPlatform {
     }
 
     fn rustdesk_binary_path(&self) -> Option<PathBuf> {
-        for candidate in ["/usr/bin/rustdesk", "/usr/local/bin/rustdesk"] {
+        for candidate in [
+            "/usr/bin/rustdesk",
+            "/usr/local/bin/rustdesk",
+            "/usr/share/rustdesk/rustdesk",
+        ] {
             let p = PathBuf::from(candidate);
             if p.exists() {
                 return Some(p);
@@ -84,12 +88,22 @@ impl PlatformAdapter for LinuxPlatform {
         let bin = self
             .rustdesk_binary_path()
             .unwrap_or_else(|| PathBuf::from("rustdesk"));
-        Command::new(&bin)
-            .args(["--connect", target])
-            .spawn()
-            .map_err(|e| {
-                TetherError::RustDesk(format!("failed to launch `{}`: {e}", bin.display()))
-            })?;
+        let mut cmd = Command::new(&bin);
+        cmd.args(["--connect", target])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::CommandExt;
+            cmd.process_group(0);
+        }
+        cmd.spawn().map_err(|e| {
+            TetherError::RustDesk(format!(
+                "failed to launch `{}` --connect {target}: {e}",
+                bin.display()
+            ))
+        })?;
         Ok(())
     }
 
