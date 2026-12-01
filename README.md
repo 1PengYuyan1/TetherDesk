@@ -54,7 +54,7 @@ flowchart LR
 ### 方式一：官方一键安装（CLI）
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/tetherdesk/tetherdesk/main/scripts/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/1PengYuyan1/TetherDesk/main/scripts/install.sh | bash
 ```
 
 ### 方式二：源码构建 CLI 与 Phase 2 Tauri v2 桌面端

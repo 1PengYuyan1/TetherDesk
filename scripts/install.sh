@@ -3,7 +3,7 @@
 # Downloads directly from official GitHub Releases, verifies SHA256, installs to ~/.local/bin/tether (no sudo).
 set -euo pipefail
 
-REPO="${TETHERDESK_REPO:-tetherdesk/tetherdesk}"
+REPO="${TETHERDESK_REPO:-1PengYuyan1/TetherDesk}"
 INSTALL_DIR="${TETHERDESK_INSTALL_DIR:-$HOME/.local/bin}"
 
 OS="$(uname -s)"
