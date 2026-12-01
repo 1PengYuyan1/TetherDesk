@@ -17,27 +17,27 @@
         </div>
         <div>
           <h1>TetherDesk</h1>
-          <p class="subtitle">Zero-Relay P2P Mesh</p>
+          <p class="subtitle">免服务器直连工具</p>
         </div>
       </div>
 
       <nav class="nav">
         <button class="nav-btn active" data-view="mesh">
-          <span class="nav-icon">⬡</span>
-          <span>设备网络</span>
+          <span class="nav-icon">💻</span>
+          <span>我的设备</span>
         </button>
         <button class="nav-btn" data-view="assist">
-          <span class="nav-icon">⚡</span>
-          <span>临时协助</span>
-          <span id="assist-badge" class="pill hidden">运行中</span>
+          <span class="nav-icon">🤝</span>
+          <span>临时帮人</span>
+          <span id="assist-badge" class="pill hidden">协助中</span>
         </button>
         <button class="nav-btn" data-view="doctor">
           <span class="nav-icon">🩺</span>
-          <span>全链路体检</span>
+          <span>网络体检</span>
         </button>
-        <button class="nav-btn" data-view="peers">
+        <button class="nav-btn subtle" data-view="peers">
           <span class="nav-icon">🌐</span>
-          <span>公共节点</span>
+          <span>连接节点</span>
         </button>
       </nav>
 
@@ -45,164 +45,167 @@
         <div class="isolation-card">
           <div class="iso-header">
             <span class="status-dot" id="mesh-status-dot"></span>
-            <strong id="iso-mode-label">Isolated 模式</strong>
+            <strong id="sidebar-status-text">未启动</strong>
           </div>
-          <div class="iso-meta" id="iso-rpc-label">RPC 127.0.0.1:15899</div>
-          <div class="iso-safe">不触碰生产 10.126.126.0/24</div>
+          <div class="iso-safe">独立运行 · 不影响现有代理与网络</div>
         </div>
       </div>
     </aside>
 
     <main class="content">
-      <!-- VIEW 1: MESH -->
+      <!-- VIEW 1: MY DEVICES (MESH) -->
       <section id="view-mesh" class="view active">
         <header class="view-header">
           <div>
-            <h2>加密 P2P 设备网络</h2>
-            <p class="muted" id="mesh-subtitle">加载状态中…</p>
+            <h2>我的设备</h2>
+            <p class="muted">把自己的几台电脑长期绑在一起，以后随时一键打开远程桌面或终端。</p>
           </div>
           <div class="actions">
-            <button class="btn secondary" id="btn-refresh-mesh">刷新设备 & 同步 SSH</button>
-            <button class="btn secondary" id="btn-export-pack">导出加入口令</button>
-            <button class="btn danger hidden" id="btn-stop-mesh">停止隔离实例</button>
+            <button class="btn primary hidden" id="btn-invite-more">+ 邀请新电脑加入</button>
+            <button class="btn secondary hidden" id="btn-refresh-mesh">刷新</button>
+            <button class="btn danger hidden" id="btn-stop-mesh">断开连接</button>
           </div>
         </header>
 
-        <div class="stats-grid">
-          <div class="stat-card">
-            <div class="stat-label">网络标识</div>
-            <div class="stat-value" id="stat-net">未加入</div>
+        <!-- Shown when NOT connected yet: dead-simple 2-card onboarding -->
+        <div id="mesh-onboarding" class="two-col">
+          <div class="card action-card">
+            <div class="step-tag">场景 A · 第一次使用</div>
+            <h3>创建我的专属网络</h3>
+            <p class="muted">
+              点一下按钮即可完成准备，然后把生成的<strong>邀请码</strong>发给你的另一台电脑，两台电脑就能直接高速互连。
+            </p>
+            <button class="btn primary large-btn" id="btn-init-mesh">一键创建我的网络</button>
+            <details class="advanced">
+              <summary>高级选项（一般不用改）</summary>
+              <div class="advanced-body">
+                <label>
+                  给网络起个名字（可选）
+                  <input id="init-name" type="text" placeholder="留空自动生成" />
+                </label>
+                <label>
+                  手动指定本机虚拟 IP（可选）
+                  <input id="init-ip" type="text" placeholder="留空自动分配" />
+                </label>
+                <label class="checkbox">
+                  <input type="checkbox" id="init-pin" /> 额外加 6 位数字密码保护邀请码
+                </label>
+                <label class="checkbox">
+                  <input type="checkbox" id="init-notun" checked /> 免管理员权限 & 零代理冲突模式（推荐）
+                </label>
+              </div>
+            </details>
           </div>
-          <div class="stat-card">
-            <div class="stat-label">虚拟子网 / 本机 IP</div>
-            <div class="stat-value mono" id="stat-ip">-</div>
-          </div>
-          <div class="stat-card">
-            <div class="stat-label">在线远端设备</div>
-            <div class="stat-value" id="stat-peers">0</div>
-          </div>
-          <div class="stat-card">
-            <div class="stat-label">IDE / SSH 同步</div>
-            <div class="stat-value" id="stat-ssh">托管区块就绪</div>
+
+          <div class="card action-card">
+            <div class="step-tag">场景 B · 已有另一台电脑创建了网络</div>
+            <h3>加入已有网络</h3>
+            <p class="muted">
+              把另一台电脑生成的<strong>邀请码</strong>粘贴到下面，点一下就能自动连入。
+            </p>
+            <textarea id="join-token" rows="3" placeholder="在这里粘贴另一台电脑复制的邀请码…"></textarea>
+            <div id="join-pin-wrap" class="hidden">
+              <label>
+                该邀请码需要 6 位数字密码
+                <input id="join-pin" type="password" placeholder="输入另一台电脑显示的 6 位密码" />
+              </label>
+            </div>
+            <div id="join-ssh-confirm" class="confirm-banner hidden"></div>
+            <button class="btn primary large-btn" id="btn-join-mesh">一键加入网络</button>
+            <details class="advanced">
+              <summary>高级选项（一般不用改）</summary>
+              <div class="advanced-body">
+                <label>
+                  手动指定本机虚拟 IP（可选）
+                  <input id="join-ip" type="text" placeholder="留空自动分配" />
+                </label>
+                <label class="checkbox">
+                  <input type="checkbox" id="join-notun" checked /> 免管理员权限 & 零代理冲突模式（推荐）
+                </label>
+              </div>
+            </details>
           </div>
         </div>
 
-        <div class="card">
+        <!-- Invite Code Banner (shown right after creating or clicking "+ 邀请新电脑加入") -->
+        <div id="invite-banner" class="card highlight hidden">
           <div class="card-header">
-            <h3>在线设备列表</h3>
-            <span class="muted small">自动无损维护 `~/.ssh/config` 托管区块，供 Antigravity / VS Code / Cursor 发现</span>
+            <div>
+              <h3>邀请码已就绪 — 去另一台电脑粘贴即可</h3>
+              <p class="muted small">在另一台电脑打开 TetherDesk →「我的设备」→「加入已有网络」粘贴下方邀请码，或在终端运行加入命令。</p>
+            </div>
+            <button class="btn secondary small-btn" id="btn-close-invite">收起</button>
           </div>
-          <div class="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>主机名</th>
-                  <th>虚拟 IP</th>
-                  <th>链路状态</th>
-                  <th>RTT</th>
-                  <th>RustDesk :21118</th>
-                  <th>SSH :22</th>
-                  <th>快捷操作</th>
-                </tr>
-              </thead>
-              <tbody id="devices-tbody">
-                <tr><td colspan="7" class="empty">暂无运行中的隔离网络，请在下方「创建」或「加入」网络。</td></tr>
-              </tbody>
-            </table>
+          <div id="invite-pin-line" class="pin-banner hidden"></div>
+          <pre id="invite-code-text" class="code-block"></pre>
+          <div class="actions">
+            <button class="btn primary" id="btn-copy-invite-token">复制邀请码</button>
+            <button class="btn secondary" id="btn-copy-invite-cmd">复制终端一键命令</button>
           </div>
         </div>
 
-        <div class="two-col">
-          <div class="card">
-            <h3>创建新加密网络 (`tether init`)</h3>
-            <div class="form-grid">
-              <label>
-                网络名称前缀（可选）
-                <input id="init-name" type="text" placeholder="例如 studio" />
-              </label>
-              <label>
-                固定虚拟 IP（可选，留空自动分配 `.1`）
-                <input id="init-ip" type="text" placeholder="自动避开 10.126.126.0/24" />
-              </label>
-            </div>
-            <div class="check-row">
-              <label class="checkbox"><input type="checkbox" id="init-pin" checked /> 启用 6 位 PIN 口令加密 (Argon2id + AEAD)</label>
-              <label class="checkbox"><input type="checkbox" id="init-notun" checked /> 免提权模式 (`--no-tun`)</label>
-            </div>
-            <button class="btn primary" id="btn-init-mesh">探活公共节点并初始化网络</button>
-            <div id="init-result" class="result-box hidden"></div>
+        <!-- Connected Devices List (clean cards instead of dense ops table) -->
+        <div id="mesh-connected-area" class="hidden">
+          <div class="status-strip">
+            <span class="badge pass">🟢 已连接</span>
+            <span id="connected-net-info" class="muted"></span>
           </div>
-
-          <div class="card">
-            <h3>加入已有网络 (`tether join`)</h3>
-            <label>
-              配对口令 (`tether://v1:...`)
-              <textarea id="join-token" rows="3" placeholder="粘贴 tether://v1:..."></textarea>
-            </label>
-            <div class="form-grid">
-              <label>
-                PIN（如口令已加密）
-                <input id="join-pin" type="password" placeholder="6 位数字 PIN" />
-              </label>
-              <label>
-                固定虚拟 IP（可选，留空 DHCP 自动分配）
-                <input id="join-ip" type="text" placeholder="DHCP 自动防冲突" />
-              </label>
-            </div>
-            <div class="check-row">
-              <label class="checkbox"><input type="checkbox" id="join-notun" checked /> 免提权模式 (`--no-tun`)</label>
-            </div>
-            <div class="actions">
-              <button class="btn secondary" id="btn-inspect-token">预检口令与 SSH 指纹</button>
-              <button class="btn primary" id="btn-join-mesh">加入网络</button>
-            </div>
-            <div id="join-preview" class="result-box hidden"></div>
-          </div>
+          <div id="devices-cards" class="device-grid"></div>
         </div>
       </section>
 
-      <!-- VIEW 2: ASSIST -->
+      <!-- VIEW 2: TEMP ASSIST -->
       <section id="view-assist" class="view">
         <header class="view-header">
           <div>
-            <h2>临时一键远程协助 (`--no-tun` 零提权)</h2>
-            <p class="muted">不创建虚拟网卡、无需 sudo、免疫 FlClash/Clash TUN 冲突；退出自动清理，零后台残留。</p>
+            <h2>临时帮人远程修电脑</h2>
+            <p class="muted">一次性连接，不用加入你的长期设备列表；结束后自动彻底断开，不留任何后台。</p>
           </div>
           <div class="actions">
-            <button class="btn danger hidden" id="btn-stop-assist">立即结束并清理隧道</button>
+            <button class="btn danger hidden" id="btn-stop-assist">结束本次协助</button>
           </div>
         </header>
 
+        <!-- Active Assist Session Guided Flow -->
         <div id="assist-active-panel" class="card highlight hidden"></div>
 
-        <div class="two-col">
-          <div class="card">
-            <h3>我是协助方（发起临时隧道）</h3>
-            <p class="muted small">将远端 RustDesk 21118 通过加密 P2P 映射至本机 `127.0.0.1:<端口>`。</p>
-            <div class="form-grid">
-              <label>
-                本机映射端口
-                <input id="assist-port" type="number" value="21128" />
-              </label>
-              <label class="checkbox align-end">
-                <input type="checkbox" id="assist-pin" /> 启用 6 位 PIN 加密口令
-              </label>
-            </div>
-            <button class="btn primary" id="btn-assist-host">发起临时协助会话</button>
+        <!-- Simple 2-role choice when no assist session is active -->
+        <div id="assist-setup-cards" class="two-col">
+          <div class="card action-card">
+            <div class="step-tag">我要控制对方电脑</div>
+            <h3>发起临时协助</h3>
+            <p class="muted">
+              点一下按钮生成一次性<strong>协助口令</strong>发给对方，对方连上后你就能直接打开远程桌面帮他操作。
+            </p>
+            <button class="btn primary large-btn" id="btn-assist-host">生成协助口令</button>
+            <details class="advanced">
+              <summary>高级选项（一般不用改）</summary>
+              <div class="advanced-body">
+                <label>
+                  本地转发端口（自动避开冲突）
+                  <input id="assist-port" type="number" value="21128" />
+                </label>
+                <label class="checkbox">
+                  <input type="checkbox" id="assist-pin" /> 额外加 6 位数字密码保护口令
+                </label>
+              </div>
+            </details>
           </div>
 
-          <div class="card">
-            <h3>我是被协助方（接受临时协助）</h3>
-            <p class="muted small">临时开启直连并在会话关闭时自动还原 `RustDesk2.toml`，绝不留后门。</p>
-            <label>
-              协助口令 (`tether://v1:...`)
-              <textarea id="assist-join-token" rows="3" placeholder="粘贴协助方发来的临时口令"></textarea>
-            </label>
-            <label>
-              PIN（如加密）
-              <input id="assist-join-pin" type="password" placeholder="可选 6 位 PIN" />
-            </label>
-            <button class="btn primary" id="btn-assist-join">接入临时协助隧道</button>
+          <div class="card action-card">
+            <div class="step-tag">让别人临时帮我操作</div>
+            <h3>接受临时协助</h3>
+            <p class="muted">
+              把对方发来的<strong>协助口令</strong>粘贴到下面并点击接受。你想断开时随时点「结束」或关掉软件即可。
+            </p>
+            <textarea id="assist-join-token" rows="3" placeholder="在这里粘贴对方发来的协助口令…"></textarea>
+            <div id="assist-pin-wrap" class="hidden">
+              <label>
+                该口令需要 6 位数字密码
+                <input id="assist-join-pin" type="password" placeholder="输入对方告知的 6 位密码" />
+              </label>
+            </div>
+            <button class="btn primary large-btn" id="btn-assist-join">接受临时协助</button>
           </div>
         </div>
       </section>
@@ -211,42 +214,45 @@
       <section id="view-doctor" class="view">
         <header class="view-header">
           <div>
-            <h2>全链路卡顿与代理体检仪 (`tether doctor`)</h2>
-            <p class="muted">默认 100% 纯只读零副作用；涉及代理软件绝不自动篡改配置文件。</p>
+            <h2>网络体检</h2>
+            <p class="muted">画面卡顿、连不上或怀疑被代理软件拦截时，点一下即可排查原因（只检查，不乱改你的配置）。</p>
           </div>
           <div class="actions">
-            <button class="btn primary" id="btn-run-doctor">开始全链路体检</button>
+            <button class="btn primary" id="btn-run-doctor">开始体检</button>
           </div>
         </header>
 
         <div id="doctor-checks" class="checks-list">
-          <div class="card empty">点击右上角「开始全链路体检」，检查 EasyTier、公共节点、FlClash TUN、RustDesk 21118、硬件编码与系统权限。</div>
+          <div class="card empty">点击右上角「开始体检」，自动检查网络直连质量、远程桌面设置、代理软件冲突与硬件加速。</div>
         </div>
 
         <div id="doctor-fixes-card" class="card hidden">
-          <h3>交互式安全修复（逐项确认后执行）</h3>
+          <h3>发现可一键修复的问题</h3>
           <div id="doctor-fixes-list" class="fix-list"></div>
         </div>
 
-        <div id="doctor-yaml-card" class="card hidden">
-          <div class="card-header">
-            <h3>FlClash / Clash / Mihomo 覆写 YAML 建议（手动复制）</h3>
-            <button class="btn secondary small-btn" id="btn-copy-yaml">复制 YAML</button>
+        <details id="doctor-yaml-card" class="card advanced-card hidden">
+          <summary>代理软件（FlClash / Clash）放行规则参考（使用免提权模式时一般不需要配置）</summary>
+          <div class="advanced-body" style="margin-top: 12px;">
+            <div class="card-header">
+              <span class="muted small">TetherDesk 绝不会擅自修改你的代理配置；仅在使用虚拟网卡模式且被代理拦截时手动复制。</span>
+              <button class="btn secondary small-btn" id="btn-copy-yaml">复制规则</button>
+            </div>
+            <pre id="doctor-yaml" class="code-block"></pre>
           </div>
-          <pre id="doctor-yaml" class="code-block"></pre>
-        </div>
+        </details>
       </section>
 
       <!-- VIEW 4: PEERS -->
       <section id="view-peers" class="view">
         <header class="view-header">
           <div>
-            <h2>公共引导节点自愈引擎 (`tether peers refresh`)</h2>
-            <p class="muted">DoH 绕过 Fake-IP + 32 字节协议握手探活 + `blake3` 确定性全网汇合排序。</p>
+            <h2>连接节点（自动维护）</h2>
+            <p class="muted">软件会自动挑选最快且可用的免费握手节点来帮两台电脑找到彼此，平时无需手动操作。</p>
           </div>
           <div class="actions">
-            <button class="btn secondary" id="btn-probe-peers">仅探活预览</button>
-            <button class="btn primary" id="btn-apply-peers">探活并更新配置</button>
+            <button class="btn secondary" id="btn-probe-peers">测速检查</button>
+            <button class="btn primary" id="btn-apply-peers">测速并切换最优节点</button>
           </div>
         </header>
 
@@ -257,16 +263,14 @@
             <table>
               <thead>
                 <tr>
-                  <th>节点 URI</th>
-                  <th>真实 IP</th>
+                  <th>节点地址</th>
                   <th>状态</th>
-                  <th>真实 RTT</th>
-                  <th>绕过 Fake-IP</th>
-                  <th>探活详情</th>
+                  <th>延迟</th>
+                  <th>说明</th>
                 </tr>
               </thead>
               <tbody id="peers-tbody">
-                <tr><td colspan="6" class="empty">点击「仅探活预览」检测当前可用公共节点。</td></tr>
+                <tr><td colspan="4" class="empty">点击「测速检查」查看当前可用节点。</td></tr>
               </tbody>
             </table>
           </div>
