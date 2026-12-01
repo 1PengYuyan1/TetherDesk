@@ -17,6 +17,14 @@ impl PlatformAdapter for MacOsPlatform {
         OsKind::MacOs
     }
 
+    fn machine_fingerprint(&self) -> Option<String> {
+        let out = Command::new("ioreg")
+            .args(["-rd1", "-c", "IOPlatformExpertDevice"])
+            .output()
+            .ok()?;
+        parse_macos_platform_uuid(&String::from_utf8_lossy(&out.stdout))
+    }
+
     fn easytier_asset_prefix(&self) -> Result<String> {
         let arch = match std::env::consts::ARCH {
             "aarch64" => "aarch64",
@@ -213,6 +221,20 @@ fn detect_proxy_process_name() -> Option<String> {
     None
 }
 
+pub fn parse_macos_platform_uuid(output: &str) -> Option<String> {
+    for line in output.lines() {
+        if line.contains("IOPlatformUUID") {
+            if let Some((_, rhs)) = line.split_once('=') {
+                let cleaned = rhs.trim().trim_matches('"').trim();
+                if !cleaned.is_empty() {
+                    return Some(cleaned.to_string());
+                }
+            }
+        }
+    }
+    None
+}
+
 pub fn parse_macos_ifconfig(output: &str) -> Vec<NetworkInterfaceInfo> {
     let mut res = Vec::new();
     let mut current_iface = String::new();
@@ -269,5 +291,17 @@ utun9: flags=8051<UP,POINTOPOINT,RUNNING,MULTICAST> mtu 1360
         assert_eq!(ifaces[0].ipv4, Ipv4Addr::new(198, 18, 0, 1));
         assert_eq!(ifaces[1].name, "utun9");
         assert_eq!(ifaces[1].cidr.unwrap().to_string(), "10.126.126.0/24");
+    }
+
+    #[test]
+    fn parses_macos_platform_uuid() {
+        let sample = r#"
+      "IOPlatformSerialNumber" = "C02XYZ123456"
+      "IOPlatformUUID" = "12345678-ABCD-EF01-2345-6789ABCDEF01"
+"#;
+        assert_eq!(
+            parse_macos_platform_uuid(sample).as_deref(),
+            Some("12345678-ABCD-EF01-2345-6789ABCDEF01")
+        );
     }
 }

@@ -758,6 +758,7 @@ function renderAssistPanel(assist) {
         <div class="actions" style="margin-top: 10px;">
           <button class="btn secondary small-btn" id="btn-copy-assist-mac">macOS (.command)</button>
           <button class="btn secondary small-btn" id="btn-copy-assist-linux">Linux (.sh)</button>
+          <button class="btn secondary small-btn" id="btn-copy-assist-win">Windows (.ps1)</button>
         </div>
       </details>
     `;
@@ -765,6 +766,7 @@ function renderAssistPanel(assist) {
     document.getElementById("btn-copy-assist-cmd").onclick = () => copyText(assist.join_command || "");
     document.getElementById("btn-copy-assist-mac").onclick = () => copyText(assist.macos_script || "");
     document.getElementById("btn-copy-assist-linux").onclick = () => copyText(assist.linux_script || "");
+    document.getElementById("btn-copy-assist-win").onclick = () => copyText(assist.windows_script || "");
   } else {
     panel.innerHTML = `
       <div class="card-header">

@@ -15,6 +15,7 @@ pub enum PackFormat {
 pub enum ScriptOs {
     MacOs,
     Linux,
+    Windows,
 }
 
 /// Generates a one-line cross-platform terminal command to join a Mesh or Assist session.
@@ -27,8 +28,8 @@ pub fn render_join_command(token: &str, pin_protected: bool, is_assist: bool) ->
     }
 }
 
-/// Generates a self-contained double-clickable `.command` (macOS) or `.sh` (Linux) script
-/// that downloads official EasyTier binaries directly from GitHub Releases if needed and joins
+/// Generates a self-contained double-clickable `.command` (macOS), `.sh` (Linux), or `.ps1` (Windows)
+/// script that downloads official EasyTier binaries directly from GitHub Releases if needed and joins
 /// the Mesh network.
 pub fn render_mesh_bootstrap_script(
     payload: &TokenPayload,
@@ -36,9 +37,45 @@ pub fn render_mesh_bootstrap_script(
     pin_protected: bool,
     target_os: ScriptOs,
 ) -> String {
+    if target_os == ScriptOs::Windows {
+        let ps_token = token.replace('\'', "''");
+        let pin_block = if pin_protected {
+            r#"$TetherPin = Read-Host "Enter 6-digit TetherDesk PIN"
+$PinArgs = @("--pin", $TetherPin)"#
+        } else {
+            r#"$PinArgs = @()"#
+        };
+        let pin_hint = if pin_protected { " --pin <PIN>" } else { "" };
+        return format!(
+            r#"# TetherDesk Mesh Bootstrap Script (Windows .ps1)
+# Network: {net_name} ({subnet})
+# Pure official GitHub Releases only; respects HTTPS_PROXY / ALL_PROXY.
+$ErrorActionPreference = "Stop"
+
+$Token = '{ps_token}'
+{pin_block}
+
+Write-Host "=== TetherDesk Mesh Join ==="
+if (Get-Command tether -ErrorAction SilentlyContinue) {{
+    & tether join $Token @PinArgs
+    exit $LASTEXITCODE
+}}
+
+Write-Host "[!] 'tether' CLI not found in PATH." -ForegroundColor Yellow
+Write-Host "    Install via PowerShell:"
+Write-Host "    irm https://raw.githubusercontent.com/1PengYuyan1/TetherDesk/main/scripts/install.ps1 | iex"
+Write-Host "    Then run: tether join '$Token'{pin_hint}"
+exit 1
+"#,
+            net_name = payload.network_name,
+            subnet = payload.subnet,
+        );
+    }
+
     let os_label = match target_os {
         ScriptOs::MacOs => "macOS (.command)",
         ScriptOs::Linux => "Linux (.sh)",
+        ScriptOs::Windows => unreachable!(),
     };
     let pin_prompt = if pin_protected {
         r#"read -r -p "Enter 6-digit TetherDesk PIN: " TETHER_PIN
@@ -73,15 +110,127 @@ exit 1
     )
 }
 
-/// Generates a zero-privilege (`--no-tun`) Assist target script (`.command` / `.sh`) that:
+/// Generates a zero-privilege (`--no-tun`) Assist target script (`.command` / `.sh` / `.ps1`) that:
 /// 1. Checks if RustDesk is installed (guides official GitHub Release download if missing);
 /// 2. Temporarily enables `direct-server = 'Y'` (backing up & restoring `RustDesk2.toml` on exit);
 /// 3. Uses existing `easytier-core` or downloads official GitHub Releases into a temp dir;
 /// 4. Starts ephemeral encrypted `--no-tun` tunnel and cleans everything up on Ctrl+C / exit!
 pub fn render_assist_target_script(payload: &TokenPayload, target_os: ScriptOs) -> String {
+    let target_vip = payload
+        .assist_target_ip
+        .as_deref()
+        .unwrap_or(ASSIST_TARGET_IP);
+
+    if target_os == ScriptOs::Windows {
+        let ps_net = payload.network_name.replace('\'', "''");
+        let ps_secret = payload.network_secret.replace('\'', "''");
+        let ps_peers = payload
+            .peers
+            .iter()
+            .map(|p| format!("'-p', '{}'", p.replace('\'', "''")))
+            .collect::<Vec<_>>()
+            .join(", ");
+        return format!(
+            r#"# TetherDesk Ephemeral Zero-Privilege Remote Assist Script (Windows .ps1)
+# - Uses EasyTier `--no-tun` (NO Administrator privileges, NO virtual NIC, ZERO Clash/FlClash TUN conflict)
+# - Official GitHub Releases only (no 3rd-party mirrors)
+# - Automatically terminates tunnel & restores RustDesk config on exit (zero persistence)
+$ErrorActionPreference = "Stop"
+
+$TmpDir = Join-Path ([System.IO.Path]::GetTempPath()) ("tether-assist-" + [guid]::NewGuid().ToString("N").Substring(0, 8))
+New-Item -ItemType Directory -Force -Path $TmpDir | Out-Null
+$RdBackup = $null
+$RdCfg = $null
+$EtProc = $null
+
+try {{
+    $RdExe = @("C:\Program Files\RustDesk\rustdesk.exe", "$env:LOCALAPPDATA\Programs\RustDesk\rustdesk.exe") | Where-Object {{ Test-Path $_ }} | Select-Object -First 1
+    if (-not $RdExe -and -not (Get-Command rustdesk -ErrorAction SilentlyContinue)) {{
+        Write-Host "[!] RustDesk is not installed. Official releases:" -ForegroundColor Yellow
+        Write-Host "    https://github.com/rustdesk/rustdesk/releases/latest"
+        exit 1
+    }}
+
+    $RdDir = Join-Path $env:APPDATA "RustDesk\config"
+    New-Item -ItemType Directory -Force -Path $RdDir | Out-Null
+    $RdCfg = Join-Path $RdDir "RustDesk2.toml"
+    if (Test-Path $RdCfg) {{
+        $RdBackup = Join-Path $TmpDir "RustDesk2.toml.orig"
+        Copy-Item -Force $RdCfg $RdBackup
+        $Raw = Get-Content -Raw $RdCfg
+    }} else {{
+        $Raw = ""
+    }}
+
+    if ($Raw -notmatch "direct-server") {{
+        if ($Raw -match "(?m)^\[options\]") {{
+            Add-Content -Path $RdCfg -Value "`ndirect-server = 'Y'"
+        }} else {{
+            Add-Content -Path $RdCfg -Value "`n[options]`ndirect-server = 'Y'"
+        }}
+        Write-Host "[TetherDesk] Temporarily enabled RustDesk direct IP access (21118)."
+    }}
+
+    $EtBin = $null
+    $LocalEt = Join-Path $env:USERPROFILE ".tetherdesk\bin\easytier-core.exe"
+    if (Test-Path $LocalEt) {{
+        $EtBin = $LocalEt
+    }} elseif (Get-Command easytier-core -ErrorAction SilentlyContinue) {{
+        $EtBin = (Get-Command easytier-core).Source
+    }}
+
+    if (-not $EtBin) {{
+        $Arch = if ([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture -eq "Arm64") {{ "arm64" }} else {{ "x86_64" }}
+        $Prefix = "easytier-windows-$Arch"
+        Write-Host "[TetherDesk] Fetching official EasyTier ($Prefix) from GitHub Releases..."
+        $Release = Invoke-RestMethod -Uri "https://api.github.com/repos/EasyTier/EasyTier/releases/latest" -Headers @{{ "User-Agent" = "TetherDesk/0.2" }}
+        $Asset = $Release.assets | Where-Object {{ $_.name -like "$Prefix*.zip" }} | Select-Object -First 1
+        if (-not $Asset) {{ throw "No official EasyTier release matching $Prefix*.zip" }}
+        $ZipPath = Join-Path $TmpDir "easytier.zip"
+        Invoke-WebRequest -Uri $Asset.browser_download_url -OutFile $ZipPath
+        $ExtractDir = Join-Path $TmpDir "et"
+        Expand-Archive -Path $ZipPath -DestinationPath $ExtractDir -Force
+        $EtBin = (Get-ChildItem -Path $ExtractDir -Recurse -Filter "easytier-core.exe" | Select-Object -First 1).FullName
+    }}
+
+    Write-Host "[TetherDesk] Starting zero-TUN encrypted assist tunnel..." -ForegroundColor Green
+    Write-Host "             Press Ctrl+C or close this window to end remote assistance immediately."
+    $EtArgs = @(
+        "--no-tun",
+        "--latency-first",
+        "--enable-kcp-proxy",
+        "--instance-name", "tether-assist-target",
+        "--rpc-portal", "127.0.0.1:15919",
+        "--ipv4", "{target_vip}/24",
+        "--network-name", '{ps_net}',
+        "--network-secret", '{ps_secret}',
+        "--listeners", "tcp://0.0.0.0:0", "udp://0.0.0.0:0",
+        "--relay-network-whitelist", "",
+        {ps_peers}
+    )
+    $EtProc = Start-Process -FilePath $EtBin -ArgumentList $EtArgs -NoNewWindow -PassThru
+    $EtProc.WaitForExit()
+}} finally {{
+    Write-Host ""
+    Write-Host "[TetherDesk] Cleaning up temporary assist session..."
+    if ($EtProc -and -not $EtProc.HasExited) {{
+        Stop-Process -Id $EtProc.Id -Force -ErrorAction SilentlyContinue
+    }}
+    if ($RdBackup -and (Test-Path $RdBackup) -and $RdCfg) {{
+        Copy-Item -Force $RdBackup $RdCfg
+        Write-Host "[TetherDesk] Restored original RustDesk2.toml."
+    }}
+    Remove-Item -Recurse -Force $TmpDir -ErrorAction SilentlyContinue
+    Write-Host "[TetherDesk] Session closed cleanly. No background services remain."
+}}
+"#
+        );
+    }
+
     let os_label = match target_os {
         ScriptOs::MacOs => "macOS (.command)",
         ScriptOs::Linux => "Linux (.sh)",
+        ScriptOs::Windows => unreachable!(),
     };
     let peer_args = payload
         .peers
@@ -89,10 +238,6 @@ pub fn render_assist_target_script(payload: &TokenPayload, target_os: ScriptOs) 
         .map(|p| format!("-p '{}'", p.replace('\'', "'\\''")))
         .collect::<Vec<_>>()
         .join(" ");
-    let target_vip = payload
-        .assist_target_ip
-        .as_deref()
-        .unwrap_or(ASSIST_TARGET_IP);
 
     format!(
         r#"#!/usr/bin/env bash
@@ -189,6 +334,8 @@ echo "[TetherDesk] Starting zero-TUN encrypted assist tunnel..."
 echo "             Press Ctrl+C or close this window to end remote assistance immediately."
 "$ET_BIN" \
     --no-tun \
+    --latency-first \
+    --enable-kcp-proxy \
     --instance-name "tether-assist-target" \
     --rpc-portal "127.0.0.1:15919" \
     --ipv4 "{target_vip}/24" \
@@ -244,6 +391,29 @@ mod tests {
         assert!(script.contains("--no-tun"));
         assert!(script.contains("trap cleanup EXIT INT TERM"));
         assert!(script.contains("github.com/EasyTier/EasyTier/releases"));
+        assert!(script.contains("10.127.250.2/24"));
+    }
+
+    #[test]
+    fn windows_assist_script_uses_no_tun_and_finally_cleanup() {
+        let payload = TokenPayload {
+            version: 1,
+            mode: TokenMode::Assist,
+            network_name: "tether-assist-win".into(),
+            network_secret: "ephemeral-secret".into(),
+            subnet: "10.127.250.0/24".into(),
+            peers: vec!["tcp://183.230.36.171:11010".into()],
+            display_name: None,
+            ssh_pubkey: None,
+            assist_target_ip: Some("10.127.250.2".into()),
+            assist_target_port: Some(21118),
+        };
+        let script = render_assist_target_script(&payload, ScriptOs::Windows);
+        assert!(script.contains("--no-tun"));
+        assert!(script.contains("--latency-first"));
+        assert!(script.contains("--enable-kcp-proxy"));
+        assert!(script.contains("finally {"));
+        assert!(script.contains("easytier-windows-"));
         assert!(script.contains("10.127.250.2/24"));
     }
 }

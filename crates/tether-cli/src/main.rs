@@ -122,6 +122,7 @@ enum CliPackFormat {
 enum CliScriptOs {
     Macos,
     Linux,
+    Windows,
 }
 
 #[derive(Args)]
@@ -306,6 +307,9 @@ async fn cmd_init(args: InitArgs) -> Result<()> {
         peers: selection.combined.clone(),
         display_name: args.name.clone(),
         created_at: Utc::now(),
+        latency_first: true,
+        enable_kcp_proxy: true,
+        no_tun: args.no_tun,
     });
     cfg.validate_isolation()?;
     cfg.save()?;
@@ -439,10 +443,19 @@ async fn cmd_join(args: JoinArgs) -> Result<()> {
         bins.version.as_deref().unwrap_or("unknown")
     );
 
-    let assigned_ip = match args.ip {
+    let user_supplied_ip = args.ip.is_some();
+    let mut assigned_ip = match args.ip {
         Some(ip) => ip,
-        None => tether_core::config::deterministic_member_ip(&payload.subnet, &cfg.hostname)?
-            .to_string(),
+        None => {
+            let device_id = cfg.stable_device_id();
+            tether_core::config::deterministic_member_ip_with_seed(
+                &payload.subnet,
+                &cfg.hostname,
+                &device_id,
+                &[],
+            )?
+            .to_string()
+        }
     };
     cfg.network = Some(NetworkConfig {
         network_name: payload.network_name.clone(),
@@ -453,11 +466,28 @@ async fn cmd_join(args: JoinArgs) -> Result<()> {
         peers: payload.peers.clone(),
         display_name: payload.display_name.clone(),
         created_at: Utc::now(),
+        latency_first: true,
+        enable_kcp_proxy: true,
+        no_tun: args.no_tun,
     });
     cfg.validate_isolation()?;
     cfg.save()?;
 
-    let pid = easytier::start_mesh_daemon(&cfg, args.no_tun).await?;
+    let mut pid = easytier::start_mesh_daemon(&cfg, args.no_tun).await?;
+    if !user_supplied_ip {
+        if let Ok(Some(reassigned)) = easytier::reconcile_ip_collision(&mut cfg, args.no_tun).await
+        {
+            assigned_ip = reassigned;
+            if let Some(new_pid) = easytier::read_managed_pid(&cfg) {
+                pid = new_pid;
+            }
+            println!(
+                "  {} Detected virtual IP collision; automatically reassigned to {}",
+                "Info:".yellow().bold(),
+                assigned_ip.green()
+            );
+        }
+    }
     println!(
         "  Daemon:      Started isolated EasyTier (PID {}, RPC {}, IP: {})",
         pid,
@@ -572,9 +602,11 @@ async fn cmd_pack(args: PackArgs) -> Result<()> {
     let target_os = match args.os {
         Some(CliScriptOs::Macos) => ScriptOs::MacOs,
         Some(CliScriptOs::Linux) => ScriptOs::Linux,
+        Some(CliScriptOs::Windows) => ScriptOs::Windows,
         None => match current_platform().os_kind() {
             OsKind::MacOs => ScriptOs::MacOs,
-            _ => ScriptOs::Linux,
+            OsKind::Windows => ScriptOs::Windows,
+            OsKind::Linux => ScriptOs::Linux,
         },
     };
 
@@ -654,7 +686,12 @@ async fn cmd_assist_host(args: AssistHostArgs) -> Result<()> {
         let target_os = match args.os {
             Some(CliScriptOs::Macos) => ScriptOs::MacOs,
             Some(CliScriptOs::Linux) => ScriptOs::Linux,
-            None => ScriptOs::MacOs,
+            Some(CliScriptOs::Windows) => ScriptOs::Windows,
+            None => match current_platform().os_kind() {
+                OsKind::MacOs => ScriptOs::MacOs,
+                OsKind::Windows => ScriptOs::Windows,
+                OsKind::Linux => ScriptOs::Linux,
+            },
         };
         let script = pack::render_assist_target_script(&payload, target_os);
         pack::write_executable_script(out_path, &script)?;
@@ -816,101 +853,9 @@ async fn wait_until_ctrl_c_or_timeout(timeout_secs: Option<u64>) {
 
 async fn cmd_list(args: ListArgs) -> Result<()> {
     let cfg = TetherConfig::load_or_default()?;
-    let peers_list = easytier::query_peers(&cfg)?;
-
-    let mesh_nodes: Vec<_> = peers_list
-        .into_iter()
-        .filter(|p| !p.is_public_server)
-        .collect();
-
-    let node_status = easytier::query_node_status(&cfg);
-
-    #[derive(serde::Serialize)]
-    struct EnrichedPeer {
-        hostname: String,
-        ssh_alias: String,
-        ipv4: String,
-        link: String,
-        rtt_ms: String,
-        loss_rate: String,
-        rustdesk_21118: bool,
-        ssh_22: bool,
-        rustdesk_target: String,
-        ssh_host: String,
-        ssh_port: Option<u16>,
-        is_local: bool,
-    }
-
-    let mut rows = Vec::with_capacity(mesh_nodes.len());
-    for p in mesh_nodes {
-        let (rd_ok, ssh_ok, rd_target, ssh_host, ssh_port) = if p.ipv4.is_empty() {
-            (false, false, String::new(), String::new(), None)
-        } else if p.is_local {
-            let (r, s) = tokio::join!(
-                rustdesk::probe_tcp_port(
-                    "127.0.0.1",
-                    RUSTDESK_DIRECT_PORT,
-                    Duration::from_millis(700)
-                ),
-                rustdesk::probe_tcp_port("127.0.0.1", 22, Duration::from_millis(700)),
-            );
-            (r, s, p.ipv4.clone(), p.ipv4.clone(), None)
-        } else if node_status.no_tun {
-            // Zero-sudo, zero-FlClash-conflict dynamic loopback port-forwarding!
-            let rd_fwd = easytier::ensure_port_forward(&cfg, &p.ipv4, RUSTDESK_DIRECT_PORT).ok();
-            let ssh_fwd = easytier::ensure_port_forward(&cfg, &p.ipv4, 22).ok();
-            let rd_ok = match &rd_fwd {
-                Some((_, lp)) => {
-                    rustdesk::probe_tcp_port("127.0.0.1", *lp, Duration::from_millis(800)).await
-                }
-                None => false,
-            };
-            let ssh_ok = match &ssh_fwd {
-                Some((_, lp)) => {
-                    rustdesk::probe_tcp_port("127.0.0.1", *lp, Duration::from_millis(800)).await
-                }
-                None => false,
-            };
-            let rd_t = rd_fwd
-                .as_ref()
-                .map(|(bind, _)| bind.clone())
-                .unwrap_or_else(|| p.ipv4.clone());
-            let (sh, sp) = match ssh_fwd {
-                Some((_, lp)) => ("127.0.0.1".to_string(), Some(lp)),
-                None => (p.ipv4.clone(), None),
-            };
-            (rd_ok, ssh_ok, rd_t, sh, sp)
-        } else {
-            let (r, s) = tokio::join!(
-                rustdesk::probe_tcp_port(&p.ipv4, RUSTDESK_DIRECT_PORT, Duration::from_millis(700)),
-                rustdesk::probe_tcp_port(&p.ipv4, 22, Duration::from_millis(700)),
-            );
-            (r, s, p.ipv4.clone(), p.ipv4.clone(), None)
-        };
-
-        let link = if p.is_local {
-            "Local".to_string()
-        } else if p.cost.eq_ignore_ascii_case("p2p") {
-            format!("P2P ({})", p.tunnel_proto)
-        } else {
-            format!("Relay ({})", p.cost)
-        };
-
-        rows.push(EnrichedPeer {
-            ssh_alias: ssh::alias_for_host(&p.hostname),
-            hostname: p.hostname,
-            ipv4: p.ipv4,
-            link,
-            rtt_ms: p.lat_ms,
-            loss_rate: p.loss_rate,
-            rustdesk_21118: rd_ok,
-            ssh_22: ssh_ok,
-            rustdesk_target: rd_target,
-            ssh_host,
-            ssh_port,
-            is_local: p.is_local,
-        });
-    }
+    let node_status = easytier::query_node_status_async(&cfg).await;
+    let rows = easytier::inspect_mesh_devices(&cfg, &node_status, Duration::from_millis(750))
+        .await?;
 
     // Automatically & losslessly sync `~/.ssh/config` managed block for remote online mesh peers
     let mut ssh_synced = false;
@@ -1153,10 +1098,19 @@ async fn cmd_doctor(args: DoctorArgs) -> Result<()> {
                                 peers::discover_and_select_peers(&net.network_name, &[]).await?;
                             net.peers = sel.combined.clone();
                             cfg.save()?;
+                            let reloaded = easytier::reload_mesh_daemon_if_running(&cfg)
+                                .await
+                                .ok()
+                                .flatten();
                             println!(
-                                "  {} Updated peers to: {}",
+                                "  {} Updated peers to: {}{}",
                                 "✓".green(),
-                                sel.combined.join(", ")
+                                sel.combined.join(", "),
+                                if let Some(pid) = reloaded {
+                                    format!(" (reloaded daemon PID {pid})")
+                                } else {
+                                    String::new()
+                                }
                             );
                         }
                     }
@@ -1206,15 +1160,14 @@ async fn cmd_peers(args: PeersArgs) -> Result<()> {
 
             let selection = peers::discover_and_select_peers(&net_name, &extra_peers).await?;
 
+            let mut reloaded_pid = None;
             if apply {
                 let net = cfg.network.as_mut().context(
                     "No active network in config; run `tether init` or `tether join` first",
                 )?;
                 net.peers = selection.combined.clone();
                 cfg.save()?;
-                if easytier::query_node_status(&cfg).running {
-                    let _ = easytier::start_mesh_daemon(&cfg, false).await;
-                }
+                reloaded_pid = easytier::reload_mesh_daemon_if_running(&cfg).await.ok().flatten();
             }
 
             if json {
@@ -1263,8 +1216,12 @@ async fn cmd_peers(args: PeersArgs) -> Result<()> {
                 );
             }
             if apply {
+                let note = match reloaded_pid {
+                    Some(pid) => format!("and reloaded EasyTier daemon (PID {pid})"),
+                    None => "(daemon not running; takes effect on next start)".to_string(),
+                };
                 println!(
-                    "{} Applied refreshed peer list to config.",
+                    "{} Applied refreshed peer list to config {note}.",
                     "✓".green().bold()
                 );
             }

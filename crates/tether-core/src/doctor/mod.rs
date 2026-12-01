@@ -50,7 +50,7 @@ pub async fn run_doctor(cfg: &TetherConfig) -> DiagnosticReport {
     let platform = current_platform();
 
     // 1. EasyTier instance, P2P vs Relay, RTT & loss
-    let node_status = easytier::query_node_status(cfg);
+    let node_status = easytier::query_node_status_async(cfg).await;
     if !node_status.running {
         checks.push(CheckItem {
             category: "EasyTier".into(),
@@ -67,7 +67,7 @@ pub async fn run_doctor(cfg: &TetherConfig) -> DiagnosticReport {
             ),
         });
     } else {
-        let peers_list = easytier::query_peers(cfg).unwrap_or_default();
+        let peers_list = easytier::query_peers_async(cfg).await.unwrap_or_default();
         let remote_mesh: Vec<_> = peers_list
             .iter()
             .filter(|p| !p.is_local && !p.is_public_server)

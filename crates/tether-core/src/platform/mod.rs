@@ -46,9 +46,15 @@ pub struct FirewallStatus {
     pub port_21118_note: String,
 }
 
-/// Cross-platform OS abstraction trait (implemented for macOS & Linux; Windows interface reserved).
+/// Cross-platform OS abstraction trait (implemented for macOS, Linux, and Windows).
 pub trait PlatformAdapter: Send + Sync {
     fn os_kind(&self) -> OsKind;
+
+    /// Returns a stable per-machine identifier (e.g. IOPlatformUUID / /etc/machine-id / MachineGuid)
+    /// used to prevent deterministic IP collisions between devices sharing the same hostname.
+    fn machine_fingerprint(&self) -> Option<String> {
+        None
+    }
 
     /// Returns the official EasyTier GitHub release asset prefix, e.g. `easytier-macos-aarch64`.
     fn easytier_asset_prefix(&self) -> Result<String>;

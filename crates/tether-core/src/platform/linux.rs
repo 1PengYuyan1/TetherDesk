@@ -17,6 +17,18 @@ impl PlatformAdapter for LinuxPlatform {
         OsKind::Linux
     }
 
+    fn machine_fingerprint(&self) -> Option<String> {
+        for path in ["/etc/machine-id", "/var/lib/dbus/machine-id"] {
+            if let Ok(raw) = std::fs::read_to_string(path) {
+                let id = raw.trim();
+                if !id.is_empty() {
+                    return Some(id.to_string());
+                }
+            }
+        }
+        None
+    }
+
     fn easytier_asset_prefix(&self) -> Result<String> {
         let arch = match std::env::consts::ARCH {
             "x86_64" => "x86_64",

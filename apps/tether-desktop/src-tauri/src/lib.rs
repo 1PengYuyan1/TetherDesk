@@ -15,7 +15,9 @@ use tether_core::config::{
     DEFAULT_ASSIST_SUBNET,
 };
 use tether_core::doctor::{self, DiagnosticReport};
-use tether_core::easytier::{self, AssistSessionGuard, AssistTunnelSpec, LocalNodeStatus};
+use tether_core::easytier::{
+    self, AssistSessionGuard, AssistTunnelSpec, EnrichedMeshDevice, LocalNodeStatus,
+};
 use tether_core::pack::{self, ScriptOs};
 use tether_core::peers::{self, PeerSelection};
 use tether_core::platform::{current_platform, occupied_ipv4_subnets, OsKind};
@@ -33,6 +35,7 @@ struct ActiveAssist {
     join_command: Option<String>,
     macos_script: Option<String>,
     linux_script: Option<String>,
+    windows_script: Option<String>,
     rustdesk_backup: Option<(PathBuf, Vec<u8>)>,
 }
 
@@ -56,23 +59,6 @@ impl AppState {
 }
 
 #[derive(Debug, Clone, Serialize)]
-struct EnrichedDevice {
-    hostname: String,
-    ssh_alias: String,
-    ipv4: String,
-    rustdesk_target: String,
-    ssh_host: String,
-    ssh_port: Option<u16>,
-    link: String,
-    is_p2p: bool,
-    rtt_ms: String,
-    loss_rate: String,
-    rustdesk_21118: bool,
-    ssh_22: bool,
-    is_local: bool,
-}
-
-#[derive(Debug, Clone, Serialize)]
 struct AssistSnapshot {
     active: bool,
     role: String,
@@ -84,6 +70,7 @@ struct AssistSnapshot {
     join_command: Option<String>,
     macos_script: Option<String>,
     linux_script: Option<String>,
+    windows_script: Option<String>,
     remote_connected: bool,
 }
 
@@ -97,7 +84,7 @@ struct OverviewPayload {
     subnet: Option<String>,
     configured_peers: Vec<String>,
     node: LocalNodeStatus,
-    devices: Vec<EnrichedDevice>,
+    devices: Vec<EnrichedMeshDevice>,
     ssh_synced: bool,
     assist: Option<AssistSnapshot>,
 }
@@ -158,6 +145,7 @@ struct PackExportRes {
     command: String,
     macos_script: String,
     linux_script: String,
+    windows_script: String,
     pin: Option<String>,
 }
 
@@ -167,95 +155,16 @@ async fn get_overview(
     state: State<'_, AppState>,
 ) -> Result<OverviewPayload, String> {
     let cfg = TetherConfig::load_or_default().map_err(|e| e.to_string())?;
-    let node = easytier::query_node_status(&cfg);
+    let node = easytier::query_node_status_async(&cfg).await;
 
     let mut devices = Vec::new();
     let mut ssh_synced = false;
 
     if node.running {
-        if let Ok(raw_peers) = easytier::query_peers(&cfg) {
-            let mesh_nodes: Vec<_> = raw_peers
-                .into_iter()
-                .filter(|p| !p.is_public_server)
-                .collect();
-
-            for p in mesh_nodes {
-                let (rd_ok, ssh_ok, rd_target, ssh_host, ssh_port) = if p.ipv4.is_empty() {
-                    (false, false, String::new(), String::new(), None)
-                } else if p.is_local {
-                    let (r, s) = tokio::join!(
-                        rustdesk::probe_tcp_port(
-                            "127.0.0.1",
-                            RUSTDESK_DIRECT_PORT,
-                            Duration::from_millis(600)
-                        ),
-                        rustdesk::probe_tcp_port("127.0.0.1", 22, Duration::from_millis(600)),
-                    );
-                    (r, s, p.ipv4.clone(), p.ipv4.clone(), None)
-                } else if node.no_tun {
-                    let rd_fwd =
-                        easytier::ensure_port_forward(&cfg, &p.ipv4, RUSTDESK_DIRECT_PORT).ok();
-                    let ssh_fwd = easytier::ensure_port_forward(&cfg, &p.ipv4, 22).ok();
-                    let rd_ok = match &rd_fwd {
-                        Some((_, lp)) => {
-                            rustdesk::probe_tcp_port("127.0.0.1", *lp, Duration::from_millis(700))
-                                .await
-                        }
-                        None => false,
-                    };
-                    let ssh_ok = match &ssh_fwd {
-                        Some((_, lp)) => {
-                            rustdesk::probe_tcp_port("127.0.0.1", *lp, Duration::from_millis(700))
-                                .await
-                        }
-                        None => false,
-                    };
-                    let rd_t = rd_fwd
-                        .as_ref()
-                        .map(|(bind, _)| bind.clone())
-                        .unwrap_or_else(|| p.ipv4.clone());
-                    let (sh, sp) = match ssh_fwd {
-                        Some((_, lp)) => ("127.0.0.1".to_string(), Some(lp)),
-                        None => (p.ipv4.clone(), None),
-                    };
-                    (rd_ok, ssh_ok, rd_t, sh, sp)
-                } else {
-                    let (r, s) = tokio::join!(
-                        rustdesk::probe_tcp_port(
-                            &p.ipv4,
-                            RUSTDESK_DIRECT_PORT,
-                            Duration::from_millis(600)
-                        ),
-                        rustdesk::probe_tcp_port(&p.ipv4, 22, Duration::from_millis(600)),
-                    );
-                    (r, s, p.ipv4.clone(), p.ipv4.clone(), None)
-                };
-
-                let is_p2p = p.cost.eq_ignore_ascii_case("p2p");
-                let link = if p.is_local {
-                    "Local".to_string()
-                } else if is_p2p {
-                    format!("P2P ({})", p.tunnel_proto)
-                } else {
-                    format!("Relay ({})", p.cost)
-                };
-
-                devices.push(EnrichedDevice {
-                    ssh_alias: ssh::alias_for_host(&p.hostname),
-                    hostname: p.hostname,
-                    ipv4: p.ipv4,
-                    rustdesk_target: rd_target,
-                    ssh_host,
-                    ssh_port,
-                    link,
-                    is_p2p,
-                    rtt_ms: p.lat_ms,
-                    loss_rate: p.loss_rate,
-                    rustdesk_21118: rd_ok,
-                    ssh_22: ssh_ok,
-                    is_local: p.is_local,
-                });
-            }
+        if let Ok(enriched) =
+            easytier::inspect_mesh_devices(&cfg, &node, Duration::from_millis(650)).await
+        {
+            devices = enriched;
 
             if sync_ssh {
                 let entries: Vec<SshHostEntry> = devices
@@ -275,31 +184,45 @@ async fn get_overview(
         }
     }
 
-    let assist = {
+    let assist_meta = {
         let slot = state.assist.lock().unwrap_or_else(|e| e.into_inner());
         slot.as_ref().map(|a| {
-            let remote_connected = a
-                .guard
-                .peers()
+            (
+                a.guard.cli_bin.clone(),
+                a.guard.rpc_portal.clone(),
+                AssistSnapshot {
+                    active: true,
+                    role: a.role.clone(),
+                    network_name: a.network_name.clone(),
+                    local_forward: a.local_forward.clone(),
+                    rpc_portal: a.guard.rpc_portal.clone(),
+                    token: a.token.clone(),
+                    pin: a.pin.clone(),
+                    join_command: a.join_command.clone(),
+                    macos_script: a.macos_script.clone(),
+                    linux_script: a.linux_script.clone(),
+                    windows_script: a.windows_script.clone(),
+                    remote_connected: false,
+                },
+            )
+        })
+    };
+
+    let assist = if let Some((cli_bin, rpc_portal, mut snap)) = assist_meta {
+        let remote_connected = tokio::task::spawn_blocking(move || {
+            easytier::query_peers_at_rpc(&cli_bin, &rpc_portal)
                 .map(|list| {
                     list.iter()
                         .any(|p| !p.is_local && !p.is_public_server && !p.ipv4.is_empty())
                 })
-                .unwrap_or(false);
-            AssistSnapshot {
-                active: true,
-                role: a.role.clone(),
-                network_name: a.network_name.clone(),
-                local_forward: a.local_forward.clone(),
-                rpc_portal: a.guard.rpc_portal.clone(),
-                token: a.token.clone(),
-                pin: a.pin.clone(),
-                join_command: a.join_command.clone(),
-                macos_script: a.macos_script.clone(),
-                linux_script: a.linux_script.clone(),
-                remote_connected,
-            }
+                .unwrap_or(false)
         })
+        .await
+        .unwrap_or(false);
+        snap.remote_connected = remote_connected;
+        Some(snap)
+    } else {
+        None
     };
 
     Ok(OverviewPayload {
@@ -356,6 +279,9 @@ async fn init_mesh(req: InitMeshReq) -> Result<InitMeshRes, String> {
         peers: sel.combined.clone(),
         display_name: req.name.clone(),
         created_at: Utc::now(),
+        latency_first: true,
+        enable_kcp_proxy: true,
+        no_tun: req.no_tun,
     });
     cfg.validate_isolation().map_err(|e| e.to_string())?;
     cfg.save().map_err(|e| e.to_string())?;
@@ -452,11 +378,24 @@ async fn join_mesh(req: JoinMeshReq) -> Result<JoinMeshRes, String> {
         .await
         .map_err(|e| e.to_string())?;
 
+    let user_supplied_ip = req
+        .fixed_ip
+        .as_deref()
+        .map(|s| !s.trim().is_empty())
+        .unwrap_or(false);
     let fixed_ip = match req.fixed_ip.filter(|s| !s.trim().is_empty()) {
         Some(ip) => ip,
-        None => tether_core::config::deterministic_member_ip(&payload.subnet, &cfg.hostname)
+        None => {
+            let device_id = cfg.stable_device_id();
+            tether_core::config::deterministic_member_ip_with_seed(
+                &payload.subnet,
+                &cfg.hostname,
+                &device_id,
+                &[],
+            )
             .map_err(|e| e.to_string())?
-            .to_string(),
+            .to_string()
+        }
     };
     cfg.network = Some(NetworkConfig {
         network_name: payload.network_name.clone(),
@@ -467,13 +406,24 @@ async fn join_mesh(req: JoinMeshReq) -> Result<JoinMeshRes, String> {
         peers: payload.peers.clone(),
         display_name: payload.display_name.clone(),
         created_at: Utc::now(),
+        latency_first: true,
+        enable_kcp_proxy: true,
+        no_tun: req.no_tun,
     });
     cfg.validate_isolation().map_err(|e| e.to_string())?;
     cfg.save().map_err(|e| e.to_string())?;
 
-    let pid = easytier::start_mesh_daemon(&cfg, req.no_tun)
+    let mut pid = easytier::start_mesh_daemon(&cfg, req.no_tun)
         .await
         .map_err(|e| e.to_string())?;
+    if !user_supplied_ip {
+        if let Ok(Some(_reassigned)) = easytier::reconcile_ip_collision(&mut cfg, req.no_tun).await
+        {
+            if let Some(new_pid) = easytier::read_managed_pid(&cfg) {
+                pid = new_pid;
+            }
+        }
+    }
 
     // RustDesk boundary: only ensure direct-server='Y', NEVER touch passwords
     let rustdesk_note = if let Some(dir) = current_platform().rustdesk_config_dir() {
@@ -565,24 +515,37 @@ fn spawn_detached(program: &str, args: &[&str]) -> Result<(), std::io::Error> {
     cmd.spawn().map(|_| ())
 }
 
+fn is_safe_ssh_target(target: &str) -> bool {
+    !target.is_empty()
+        && target.len() <= 128
+        && !target.starts_with('-')
+        && target
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | ':' | '@'))
+}
+
 #[tauri::command]
 fn open_device(target: String, via_ssh: bool) -> Result<String, String> {
     if via_ssh {
+        let trimmed = target.trim();
+        if !is_safe_ssh_target(trimmed) {
+            return Err("Invalid SSH target identifier".into());
+        }
         let plat = current_platform();
         match plat.os_kind() {
             OsKind::MacOs => {
                 let script = format!(
                     "tell application \"Terminal\" to do script \"ssh {}\"",
-                    target.replace('"', "")
+                    trimmed
                 );
                 StdCommand::new("osascript")
                     .args(["-e", &script])
                     .spawn()
                     .map_err(|e| format!("failed to launch Terminal: {e}"))?;
-                Ok(format!("Opened Terminal SSH to {target}"))
+                Ok(format!("Opened Terminal SSH to {trimmed}"))
             }
             OsKind::Linux => {
-                let (bin, args) = select_linux_terminal_command(&target, |p| {
+                let (bin, args) = select_linux_terminal_command(trimmed, |p| {
                     find_executable_in_path(p).is_some()
                 })
                 .ok_or_else(|| {
@@ -591,14 +554,22 @@ fn open_device(target: String, via_ssh: bool) -> Result<String, String> {
                 let arg_refs: Vec<&str> = args.iter().map(String::as_str).collect();
                 spawn_detached(&bin, &arg_refs)
                     .map_err(|e| format!("failed to launch SSH terminal `{bin}`: {e}"))?;
-                Ok(format!("Opened SSH terminal ({bin}) to {target}"))
+                Ok(format!("Opened SSH terminal ({bin}) to {trimmed}"))
             }
-            _ => {
-                StdCommand::new("x-terminal-emulator")
-                    .args(["-e", "ssh", &target])
-                    .spawn()
-                    .map_err(|e| format!("failed to launch terminal SSH: {e}"))?;
-                Ok(format!("Opened SSH terminal to {target}"))
+            OsKind::Windows => {
+                if find_executable_in_path("wt.exe").is_some() {
+                    StdCommand::new("wt.exe")
+                        .args(["ssh", trimmed])
+                        .spawn()
+                        .map_err(|e| format!("failed to launch Windows Terminal: {e}"))?;
+                    Ok(format!("Opened Windows Terminal SSH to {trimmed}"))
+                } else {
+                    StdCommand::new("powershell.exe")
+                        .args(["-NoExit", "-Command", &format!("ssh {trimmed}")])
+                        .spawn()
+                        .map_err(|e| format!("failed to launch PowerShell SSH: {e}"))?;
+                    Ok(format!("Opened PowerShell SSH to {trimmed}"))
+                }
             }
         }
     } else {
@@ -650,6 +621,12 @@ fn export_pack(use_pin: bool) -> Result<PackExportRes, String> {
             pin.is_some(),
             ScriptOs::Linux,
         ),
+        windows_script: pack::render_mesh_bootstrap_script(
+            &payload,
+            &token_str,
+            pin.is_some(),
+            ScriptOs::Windows,
+        ),
         pin,
     })
 }
@@ -690,6 +667,7 @@ async fn start_assist_host(
     let join_cmd = pack::render_join_command(&token_str, pin.is_some(), true);
     let macos_script = pack::render_assist_target_script(&payload, ScriptOs::MacOs);
     let linux_script = pack::render_assist_target_script(&payload, ScriptOs::Linux);
+    let windows_script = pack::render_assist_target_script(&payload, ScriptOs::Windows);
 
     let spec = AssistTunnelSpec {
         network_name: network_name.clone(),
@@ -718,6 +696,7 @@ async fn start_assist_host(
         join_command: Some(join_cmd.clone()),
         macos_script: Some(macos_script.clone()),
         linux_script: Some(linux_script.clone()),
+        windows_script: Some(windows_script.clone()),
         remote_connected: false,
     };
 
@@ -732,6 +711,7 @@ async fn start_assist_host(
         join_command: Some(join_cmd),
         macos_script: Some(macos_script),
         linux_script: Some(linux_script),
+        windows_script: Some(windows_script),
         rustdesk_backup: None,
     });
 
@@ -794,6 +774,7 @@ async fn start_assist_join(
         join_command: None,
         macos_script: None,
         linux_script: None,
+        windows_script: None,
         remote_connected: false,
     };
 
@@ -808,6 +789,7 @@ async fn start_assist_join(
         join_command: None,
         macos_script: None,
         linux_script: None,
+        windows_script: None,
         rustdesk_backup,
     });
 
@@ -849,21 +831,31 @@ async fn apply_doctor_fix(kind: String) -> Result<String, String> {
                 .map_err(|e| e.to_string())?;
             net.peers = sel.combined.clone();
             cfg.save().map_err(|e| e.to_string())?;
+            let reloaded = easytier::reload_mesh_daemon_if_running(&cfg)
+                .await
+                .map_err(|e| e.to_string())?;
+            let reload_note = match reloaded {
+                Some(pid) => format!(" (reloaded daemon PID {pid})"),
+                None => String::new(),
+            };
             Ok(format!(
-                "Updated deterministic peers: {}",
+                "Updated deterministic peers: {}{reload_note}",
                 sel.combined.join(", ")
             ))
         }
         "sync_ssh_config" => {
-            let list = easytier::query_peers(&cfg).map_err(|e| e.to_string())?;
-            let entries: Vec<SshHostEntry> = list
+            let node = easytier::query_node_status_async(&cfg).await;
+            let devices = easytier::inspect_mesh_devices(&cfg, &node, Duration::from_millis(650))
+                .await
+                .map_err(|e| e.to_string())?;
+            let entries: Vec<SshHostEntry> = devices
                 .into_iter()
-                .filter(|p| !p.is_local && !p.is_public_server && !p.ipv4.is_empty())
-                .map(|p| SshHostEntry {
-                    alias: ssh::alias_for_host(&p.hostname),
-                    hostname_ip: p.ipv4,
+                .filter(|d| !d.is_local && !d.ipv4.is_empty())
+                .map(|d| SshHostEntry {
+                    alias: d.ssh_alias,
+                    hostname_ip: d.ssh_host,
                     user: None,
-                    port: None,
+                    port: d.ssh_port,
                 })
                 .collect();
             let path = ssh::default_ssh_config_path().map_err(|e| e.to_string())?;
@@ -889,6 +881,7 @@ async fn refresh_peers(apply: bool) -> Result<PeerSelection, String> {
         if let Some(net) = &mut cfg.network {
             net.peers = sel.combined.clone();
             cfg.save().map_err(|e| e.to_string())?;
+            let _ = easytier::reload_mesh_daemon_if_running(&cfg).await;
         }
     }
     Ok(sel)
@@ -963,6 +956,11 @@ fn settings_file_path() -> Result<PathBuf, String> {
     Ok(dir.join("app_settings.json"))
 }
 
+#[cfg(target_os = "windows")]
+const WINDOWS_RUN_KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
+#[cfg(target_os = "windows")]
+const WINDOWS_RUN_VALUE: &str = "TetherDesk";
+
 fn autostart_file_path() -> Option<PathBuf> {
     let home = dirs::home_dir()?;
     if cfg!(target_os = "macos") {
@@ -975,7 +973,20 @@ fn autostart_file_path() -> Option<PathBuf> {
 }
 
 fn is_autostart_enabled() -> bool {
-    autostart_file_path().map(|p| p.exists()).unwrap_or(false)
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        return StdCommand::new("reg")
+            .args(["query", WINDOWS_RUN_KEY, "/v", WINDOWS_RUN_VALUE])
+            .creation_flags(0x0800_0000)
+            .output()
+            .map(|o| o.status.success())
+            .unwrap_or(false);
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        autostart_file_path().map(|p| p.exists()).unwrap_or(false)
+    }
 }
 
 fn resolve_linux_autostart_exec(
@@ -1009,32 +1020,73 @@ fn render_linux_autostart_desktop(exec_path: &str) -> String {
 }
 
 fn set_os_autostart(enabled: bool) -> Result<(), String> {
-    let Some(path) = autostart_file_path() else {
-        return Ok(());
-    };
-    if !enabled {
-        if path.exists() {
-            std::fs::remove_file(&path).map_err(|e| format!("failed to disable autostart: {e}"))?;
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        if !enabled {
+            let _ = StdCommand::new("reg")
+                .args(["delete", WINDOWS_RUN_KEY, "/v", WINDOWS_RUN_VALUE, "/f"])
+                .creation_flags(0x0800_0000)
+                .output();
+            return Ok(());
+        }
+        let exe = std::env::current_exe()
+            .map(|p| p.to_string_lossy().to_string())
+            .map_err(|e| format!("failed to locate TetherDesk executable: {e}"))?;
+        let quoted = format!("\"{exe}\"");
+        let out = StdCommand::new("reg")
+            .args([
+                "add",
+                WINDOWS_RUN_KEY,
+                "/v",
+                WINDOWS_RUN_VALUE,
+                "/t",
+                "REG_SZ",
+                "/d",
+                &quoted,
+                "/f",
+            ])
+            .creation_flags(0x0800_0000)
+            .output()
+            .map_err(|e| format!("failed to enable Windows autostart: {e}"))?;
+        if !out.status.success() {
+            return Err(format!(
+                "reg add failed: {}",
+                String::from_utf8_lossy(&out.stderr).trim()
+            ));
         }
         return Ok(());
     }
 
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-    }
-
-    if cfg!(target_os = "macos") {
-        let app_path = if PathBuf::from("/Applications/TetherDesk.app").exists() {
-            "/Applications/TetherDesk.app/Contents/MacOS/tether-desktop".to_string()
-        } else {
-            std::env::current_exe()
-                .map(|p| p.to_string_lossy().to_string())
-                .unwrap_or_else(|_| {
-                    "/Applications/TetherDesk.app/Contents/MacOS/tether-desktop".into()
-                })
+    #[cfg(not(target_os = "windows"))]
+    {
+        let Some(path) = autostart_file_path() else {
+            return Ok(());
         };
-        let plist = format!(
-            r#"<?xml version="1.0" encoding="UTF-8"?>
+        if !enabled {
+            if path.exists() {
+                std::fs::remove_file(&path)
+                    .map_err(|e| format!("failed to disable autostart: {e}"))?;
+            }
+            return Ok(());
+        }
+
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        }
+
+        if cfg!(target_os = "macos") {
+            let app_path = if PathBuf::from("/Applications/TetherDesk.app").exists() {
+                "/Applications/TetherDesk.app/Contents/MacOS/tether-desktop".to_string()
+            } else {
+                std::env::current_exe()
+                    .map(|p| p.to_string_lossy().to_string())
+                    .unwrap_or_else(|_| {
+                        "/Applications/TetherDesk.app/Contents/MacOS/tether-desktop".into()
+                    })
+            };
+            let plist = format!(
+                r#"<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
@@ -1049,19 +1101,23 @@ fn set_os_autostart(enabled: bool) -> Result<(), String> {
 </dict>
 </plist>
 "#
-        );
-        std::fs::write(&path, plist)
-            .map_err(|e| format!("failed to enable macOS autostart: {e}"))?;
-    } else if cfg!(target_os = "linux") {
-        let appimage = std::env::var_os("APPIMAGE").map(PathBuf::from);
-        let home = dirs::home_dir();
-        let exe =
-            resolve_linux_autostart_exec(appimage, home.as_deref(), std::env::current_exe().ok());
-        let desktop = render_linux_autostart_desktop(&exe);
-        std::fs::write(&path, desktop)
-            .map_err(|e| format!("failed to enable Linux autostart: {e}"))?;
+            );
+            std::fs::write(&path, plist)
+                .map_err(|e| format!("failed to enable macOS autostart: {e}"))?;
+        } else if cfg!(target_os = "linux") {
+            let appimage = std::env::var_os("APPIMAGE").map(PathBuf::from);
+            let home = dirs::home_dir();
+            let exe = resolve_linux_autostart_exec(
+                appimage,
+                home.as_deref(),
+                std::env::current_exe().ok(),
+            );
+            let desktop = render_linux_autostart_desktop(&exe);
+            std::fs::write(&path, desktop)
+                .map_err(|e| format!("failed to enable Linux autostart: {e}"))?;
+        }
+        Ok(())
     }
-    Ok(())
 }
 
 fn load_app_settings() -> AppSettings {
@@ -1581,5 +1637,16 @@ mod tests {
         assert_eq!(parsed.theme, DEFAULT_THEME);
         assert!(is_valid_theme("aurora-midnight"));
         assert!(!is_valid_theme("unknown-theme"));
+    }
+
+    #[test]
+    fn validates_ssh_targets_against_injection() {
+        assert!(is_safe_ssh_target("tether-ubuntu-pc"));
+        assert!(is_safe_ssh_target("ubuntu@10.127.42.2"));
+        assert!(!is_safe_ssh_target(""));
+        assert!(!is_safe_ssh_target("-oProxyCommand=evil"));
+        assert!(!is_safe_ssh_target("host; rm -rf /"));
+        assert!(!is_safe_ssh_target("host$(whoami)"));
+        assert!(!is_safe_ssh_target("host\" & calc"));
     }
 }

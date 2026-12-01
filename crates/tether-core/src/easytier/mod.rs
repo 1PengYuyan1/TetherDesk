@@ -1,5 +1,6 @@
 use std::fs;
 use std::io::Read;
+use std::net::Ipv4Addr;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::Duration;
@@ -7,9 +8,28 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::config::{TetherConfig, ASSIST_HELPER_IP, ASSIST_TARGET_IP, PROTECTED_RPC_PORT};
+use crate::config::{
+    deterministic_member_ip_with_seed, TetherConfig, ASSIST_HELPER_IP, ASSIST_TARGET_IP,
+    PROTECTED_RPC_PORT,
+};
 use crate::error::{Result, TetherError};
 use crate::platform::current_platform;
+use crate::rustdesk::{self, RUSTDESK_DIRECT_PORT};
+use crate::ssh;
+
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+#[allow(unused_mut)]
+fn hidden_cmd<S: AsRef<std::ffi::OsStr>>(program: S) -> Command {
+    let mut cmd = Command::new(program);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    cmd
+}
 
 const EASYTIER_RELEASES_API: &str =
     "https://api.github.com/repos/EasyTier/EasyTier/releases/latest";
@@ -103,7 +123,7 @@ fn find_in_system_paths(name: &str) -> Option<PathBuf> {
 }
 
 pub fn query_binary_version(bin: &Path) -> Option<String> {
-    let out = Command::new(bin).arg("--version").output().ok()?;
+    let out = hidden_cmd(bin).arg("--version").output().ok()?;
     if !out.status.success() {
         return None;
     }
@@ -265,8 +285,38 @@ fn process_exists(pid: u32) -> bool {
         .unwrap_or(false)
 }
 
-#[cfg(not(unix))]
+#[cfg(windows)]
+fn process_exists(pid: u32) -> bool {
+    let filter = format!("PID eq {pid}");
+    let Ok(out) = hidden_cmd("tasklist")
+        .args(["/FI", &filter, "/FO", "CSV", "/NH"])
+        .output()
+    else {
+        return false;
+    };
+    if !out.status.success() {
+        return false;
+    }
+    parse_windows_tasklist_has_pid(&String::from_utf8_lossy(&out.stdout), pid)
+}
+
+#[cfg(not(any(unix, windows)))]
 fn process_exists(_pid: u32) -> bool {
+    false
+}
+
+/// Parses locale-independent `tasklist /FI "PID eq <pid>" /FO CSV /NH` output to verify PID liveness.
+pub fn parse_windows_tasklist_has_pid(csv_output: &str, pid: u32) -> bool {
+    let target = pid.to_string();
+    for line in csv_output.lines() {
+        let mut cols = line.split(',');
+        let _image = cols.next();
+        if let Some(pid_col) = cols.next() {
+            if pid_col.trim().trim_matches('"') == target {
+                return true;
+            }
+        }
+    }
     false
 }
 
@@ -296,7 +346,7 @@ pub async fn start_mesh_daemon(cfg: &TetherConfig, no_tun: bool) -> Result<u32> 
         .try_clone()
         .map_err(|e| TetherError::file_io(&log_path, e))?;
 
-    let mut cmd = Command::new(&bins.core);
+    let mut cmd = hidden_cmd(&bins.core);
     cmd.arg("-c")
         .arg(&et_path)
         .arg("--rpc-portal")
@@ -323,7 +373,7 @@ pub async fn start_mesh_daemon(cfg: &TetherConfig, no_tun: bool) -> Result<u32> 
     // Wait briefly for the isolated RPC portal to come online.
     for _ in 0..20 {
         tokio::time::sleep(Duration::from_millis(250)).await;
-        if query_node_status(cfg).running {
+        if query_node_status_async(cfg).await.running {
             return Ok(pid);
         }
         if !process_exists(pid) {
@@ -335,6 +385,80 @@ pub async fn start_mesh_daemon(cfg: &TetherConfig, no_tun: bool) -> Result<u32> 
     }
 
     Ok(pid)
+}
+
+/// Restarts the isolated mesh daemon if it is currently running, preserving `--no-tun` mode.
+/// Returns `Ok(Some(new_pid))` if reloaded, or `Ok(None)` if no daemon was running.
+pub async fn reload_mesh_daemon_if_running(cfg: &TetherConfig) -> Result<Option<u32>> {
+    cfg.validate_isolation()?;
+    let status = query_node_status_async(cfg).await;
+    if !status.running {
+        return Ok(None);
+    }
+    let preserve_no_tun = status.no_tun || cfg.network.as_ref().map(|n| n.no_tun).unwrap_or(false);
+    let pid = start_mesh_daemon(cfg, preserve_no_tun).await?;
+    Ok(Some(pid))
+}
+
+/// After joining a mesh, briefly observes peer gossip for IPv4 collisions. If another remote peer
+/// already owns our configured `fixed_ip`, deterministically allocates a free IP in the subnet
+/// (skipping all observed peer IPs), saves config, and restarts the isolated daemon.
+/// Returns `Ok(Some(new_ip))` if reassigned, or `Ok(None)` if no collision was detected.
+pub async fn reconcile_ip_collision(
+    cfg: &mut TetherConfig,
+    no_tun: bool,
+) -> Result<Option<String>> {
+    cfg.validate_isolation()?;
+    let Some(net) = cfg.network.as_ref() else {
+        return Ok(None);
+    };
+    let Some(my_ip_str) = net.fixed_ip.clone() else {
+        return Ok(None);
+    };
+    let subnet = net.subnet.clone();
+
+    // Give EasyTier a short window (up to ~2.4s) to discover peers on the rendezvous server.
+    let mut remote_ips: Vec<Ipv4Addr> = Vec::new();
+    let mut collision = false;
+    for _ in 0..6 {
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        if let Ok(peers) = query_peers_async(cfg).await {
+            let remotes: Vec<_> = peers
+                .into_iter()
+                .filter(|p| !p.is_local && !p.is_public_server && !p.ipv4.is_empty())
+                .collect();
+            if !remotes.is_empty() {
+                remote_ips = remotes
+                    .iter()
+                    .filter_map(|p| p.ipv4.parse::<Ipv4Addr>().ok())
+                    .collect();
+                collision = remotes.iter().any(|p| p.ipv4 == my_ip_str);
+                break;
+            }
+        }
+    }
+
+    if !collision {
+        return Ok(None);
+    }
+
+    if let Ok(my_ip) = my_ip_str.parse::<Ipv4Addr>() {
+        if !remote_ips.contains(&my_ip) {
+            remote_ips.push(my_ip);
+        }
+    }
+    let device_id = cfg.stable_device_id();
+    let new_ip =
+        deterministic_member_ip_with_seed(&subnet, &cfg.hostname, &device_id, &remote_ips)?
+            .to_string();
+
+    if let Some(net_mut) = cfg.network.as_mut() {
+        net_mut.fixed_ip = Some(new_ip.clone());
+    }
+    cfg.validate_isolation()?;
+    cfg.save()?;
+    start_mesh_daemon(cfg, no_tun).await?;
+    Ok(Some(new_ip))
 }
 
 /// Stops ONLY the TetherDesk-managed PID recorded in `~/.tetherdesk/run/easytier.pid`.
@@ -365,7 +489,7 @@ pub fn stop_mesh_daemon(cfg: &TetherConfig) -> Result<bool> {
     }
     #[cfg(not(unix))]
     {
-        let _ = Command::new("taskkill")
+        let _ = hidden_cmd("taskkill")
             .args(["/PID", &pid.to_string(), "/F"])
             .status();
     }
@@ -392,7 +516,7 @@ pub fn query_peers(cfg: &TetherConfig) -> Result<Vec<MeshPeerInfo>> {
 }
 
 pub fn query_peers_at_rpc(cli_bin: &Path, rpc_portal: &str) -> Result<Vec<MeshPeerInfo>> {
-    let out = Command::new(cli_bin)
+    let out = hidden_cmd(cli_bin)
         .args(["-p", rpc_portal, "-o", "json", "peer"])
         .output()
         .map_err(|e| TetherError::EasyTier(format!("failed to execute easytier-cli: {e}")))?;
@@ -496,7 +620,7 @@ pub fn query_node_status(cfg: &TetherConfig) -> LocalNodeStatus {
         };
     };
 
-    let Ok(out) = Command::new(&bins.cli)
+    let Ok(out) = hidden_cmd(&bins.cli)
         .args(["-p", &rpc, "-o", "json", "node"])
         .output()
     else {
@@ -564,7 +688,7 @@ pub fn list_port_forwards(cfg: &TetherConfig) -> Result<Vec<PortForwardEntry>> {
     cfg.validate_isolation()?;
     let bins =
         find_binaries(cfg).ok_or_else(|| TetherError::EasyTier("easytier-cli not found".into()))?;
-    let out = Command::new(&bins.cli)
+    let out = hidden_cmd(&bins.cli)
         .args([
             "-p",
             &cfg.rpc_portal(),
@@ -581,6 +705,235 @@ pub fn list_port_forwards(cfg: &TetherConfig) -> Result<Vec<PortForwardEntry>> {
     Ok(parse_port_forward_json(&String::from_utf8_lossy(
         &out.stdout,
     )))
+}
+
+/// Async non-blocking wrapper around `query_node_status`.
+pub async fn query_node_status_async(cfg: &TetherConfig) -> LocalNodeStatus {
+    let cfg_owned = cfg.clone();
+    tokio::task::spawn_blocking(move || query_node_status(&cfg_owned))
+        .await
+        .unwrap_or_else(|_| LocalNodeStatus {
+            running: false,
+            rpc_portal: cfg.rpc_portal(),
+            ipv4_addr: None,
+            hostname: None,
+            version: None,
+            peer_count: 0,
+            pid: None,
+            no_tun: false,
+        })
+}
+
+/// Async non-blocking wrapper around `query_peers`.
+pub async fn query_peers_async(cfg: &TetherConfig) -> Result<Vec<MeshPeerInfo>> {
+    let cfg_owned = cfg.clone();
+    tokio::task::spawn_blocking(move || query_peers(&cfg_owned))
+        .await
+        .map_err(|e| TetherError::EasyTier(format!("peer query task panicked: {e}")))?
+}
+
+/// Async non-blocking wrapper around `list_port_forwards`.
+pub async fn list_port_forwards_async(cfg: &TetherConfig) -> Result<Vec<PortForwardEntry>> {
+    let cfg_owned = cfg.clone();
+    tokio::task::spawn_blocking(move || list_port_forwards(&cfg_owned))
+        .await
+        .map_err(|e| TetherError::EasyTier(format!("port-forward list task panicked: {e}")))?
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EnrichedMeshDevice {
+    pub hostname: String,
+    pub ssh_alias: String,
+    pub ipv4: String,
+    pub rustdesk_target: String,
+    pub ssh_host: String,
+    pub ssh_port: Option<u16>,
+    pub link: String,
+    pub is_p2p: bool,
+    pub rtt_ms: String,
+    pub loss_rate: String,
+    pub nat_type: String,
+    pub rustdesk_21118: bool,
+    pub ssh_22: bool,
+    pub is_local: bool,
+}
+
+/// Queries live mesh peers and probes RustDesk (21118) + SSH (22) reachability for ALL devices
+/// **concurrently** without blocking the Tokio runtime. In `--no-tun` mode, fetches the existing
+/// port-forward table once instead of `2 * N` times.
+pub async fn inspect_mesh_devices(
+    cfg: &TetherConfig,
+    node: &LocalNodeStatus,
+    probe_timeout: Duration,
+) -> Result<Vec<EnrichedMeshDevice>> {
+    let raw_peers = query_peers_async(cfg).await?;
+    let mesh_nodes: Vec<MeshPeerInfo> = raw_peers
+        .into_iter()
+        .filter(|p| !p.is_public_server)
+        .collect();
+
+    if mesh_nodes.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    // In `--no-tun` mode, fetch existing port-forwards ONCE and ensure any missing rules before probing.
+    let existing_forwards = if node.no_tun {
+        list_port_forwards_async(cfg).await.unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+
+    struct PreparedProbeTarget {
+        idx: usize,
+        peer: MeshPeerInfo,
+        rd_fwd: Option<(String, u16)>,
+        ssh_fwd: Option<(String, u16)>,
+    }
+
+    let prepared: Vec<PreparedProbeTarget> = if node.no_tun {
+        let cfg_clone = cfg.clone();
+        let nodes_clone = mesh_nodes.clone();
+        tokio::task::spawn_blocking(move || {
+            let mut cache = existing_forwards;
+            let mut out = Vec::with_capacity(nodes_clone.len());
+            for (idx, peer) in nodes_clone.into_iter().enumerate() {
+                if peer.ipv4.is_empty() || peer.is_local {
+                    out.push(PreparedProbeTarget {
+                        idx,
+                        peer,
+                        rd_fwd: None,
+                        ssh_fwd: None,
+                    });
+                } else {
+                    let rd_fwd = ensure_port_forward_cached(
+                        &cfg_clone,
+                        &peer.ipv4,
+                        RUSTDESK_DIRECT_PORT,
+                        &mut cache,
+                    )
+                    .ok();
+                    let ssh_fwd =
+                        ensure_port_forward_cached(&cfg_clone, &peer.ipv4, 22, &mut cache).ok();
+                    out.push(PreparedProbeTarget {
+                        idx,
+                        peer,
+                        rd_fwd,
+                        ssh_fwd,
+                    });
+                }
+            }
+            out
+        })
+        .await
+        .map_err(|e| TetherError::EasyTier(format!("port-forward setup task panicked: {e}")))?
+    } else {
+        mesh_nodes
+            .into_iter()
+            .enumerate()
+            .map(|(idx, peer)| PreparedProbeTarget {
+                idx,
+                peer,
+                rd_fwd: None,
+                ssh_fwd: None,
+            })
+            .collect()
+    };
+
+    let mut set = tokio::task::JoinSet::new();
+    let no_tun = node.no_tun;
+    for PreparedProbeTarget {
+        idx,
+        peer: p,
+        rd_fwd,
+        ssh_fwd,
+    } in prepared
+    {
+        set.spawn(async move {
+            let (rd_ok, ssh_ok, rd_target, ssh_host, ssh_port) = if p.ipv4.is_empty() {
+                (false, false, String::new(), String::new(), None)
+            } else if p.is_local {
+                let (r, s) = tokio::join!(
+                    rustdesk::probe_tcp_port("127.0.0.1", RUSTDESK_DIRECT_PORT, probe_timeout),
+                    rustdesk::probe_tcp_port("127.0.0.1", 22, probe_timeout),
+                );
+                (r, s, p.ipv4.clone(), p.ipv4.clone(), None)
+            } else if no_tun {
+                let rd_port = rd_fwd.as_ref().map(|(_, lp)| *lp);
+                let sp = ssh_fwd.as_ref().map(|(_, lp)| *lp);
+                let (rd_ok, ssh_ok) = tokio::join!(
+                    async {
+                        match rd_port {
+                            Some(lp) => {
+                                rustdesk::probe_tcp_port("127.0.0.1", lp, probe_timeout).await
+                            }
+                            None => false,
+                        }
+                    },
+                    async {
+                        match sp {
+                            Some(lp) => {
+                                rustdesk::probe_tcp_port("127.0.0.1", lp, probe_timeout).await
+                            }
+                            None => false,
+                        }
+                    }
+                );
+                let rd_t = rd_fwd
+                    .as_ref()
+                    .map(|(bind, _)| bind.clone())
+                    .unwrap_or_else(|| p.ipv4.clone());
+                let (sh, sp_out) = match sp {
+                    Some(lp) => ("127.0.0.1".to_string(), Some(lp)),
+                    None => (p.ipv4.clone(), None),
+                };
+                (rd_ok, ssh_ok, rd_t, sh, sp_out)
+            } else {
+                let (r, s) = tokio::join!(
+                    rustdesk::probe_tcp_port(&p.ipv4, RUSTDESK_DIRECT_PORT, probe_timeout),
+                    rustdesk::probe_tcp_port(&p.ipv4, 22, probe_timeout),
+                );
+                (r, s, p.ipv4.clone(), p.ipv4.clone(), None)
+            };
+
+            let is_p2p = p.cost.eq_ignore_ascii_case("p2p");
+            let link = if p.is_local {
+                "Local".to_string()
+            } else if is_p2p {
+                format!("P2P ({})", p.tunnel_proto)
+            } else {
+                format!("Relay ({})", p.cost)
+            };
+
+            (
+                idx,
+                EnrichedMeshDevice {
+                    ssh_alias: ssh::alias_for_host(&p.hostname),
+                    hostname: p.hostname,
+                    ipv4: p.ipv4,
+                    rustdesk_target: rd_target,
+                    ssh_host,
+                    ssh_port,
+                    link,
+                    is_p2p,
+                    rtt_ms: p.lat_ms,
+                    loss_rate: p.loss_rate,
+                    nat_type: p.nat_type,
+                    rustdesk_21118: rd_ok,
+                    ssh_22: ssh_ok,
+                    is_local: p.is_local,
+                },
+            )
+        });
+    }
+
+    let mut indexed = Vec::new();
+    while let Some(res) = set.join_next().await {
+        if let Ok(item) = res {
+            indexed.push(item);
+        }
+    }
+    indexed.sort_by_key(|(idx, _)| *idx);
+    Ok(indexed.into_iter().map(|(_, dev)| dev).collect())
 }
 
 pub fn parse_port_forward_json(raw: &str) -> Vec<PortForwardEntry> {
@@ -651,22 +1004,30 @@ pub fn ensure_port_forward(
     remote_ip: &str,
     remote_port: u16,
 ) -> Result<(String, u16)> {
+    let mut existing = list_port_forwards(cfg).unwrap_or_default();
+    ensure_port_forward_cached(cfg, remote_ip, remote_port, &mut existing)
+}
+
+fn ensure_port_forward_cached(
+    cfg: &TetherConfig,
+    remote_ip: &str,
+    remote_port: u16,
+    existing: &mut Vec<PortForwardEntry>,
+) -> Result<(String, u16)> {
     cfg.validate_isolation()?;
     let target = format!("{remote_ip}:{remote_port}");
 
-    if let Ok(existing) = list_port_forwards(cfg) {
-        if let Some(hit) = existing
-            .into_iter()
-            .find(|e| e.dst_addr == target && e.bind_addr.starts_with("127.0.0.1:"))
+    if let Some(hit) = existing
+        .iter()
+        .find(|e| e.dst_addr == target && e.bind_addr.starts_with("127.0.0.1:"))
+    {
+        if let Some(p) = hit
+            .bind_addr
+            .rsplit(':')
+            .next()
+            .and_then(|s| s.parse::<u16>().ok())
         {
-            if let Some(p) = hit
-                .bind_addr
-                .rsplit(':')
-                .next()
-                .and_then(|s| s.parse::<u16>().ok())
-            {
-                return Ok((hit.bind_addr, p));
-            }
+            return Ok((hit.bind_addr.clone(), p));
         }
     }
 
@@ -676,7 +1037,7 @@ pub fn ensure_port_forward(
     let local_port = pick_free_local_port(preferred);
     let bind = format!("127.0.0.1:{local_port}");
 
-    let out = Command::new(&bins.cli)
+    let out = hidden_cmd(&bins.cli)
         .args([
             "-p",
             &cfg.rpc_portal(),
@@ -695,6 +1056,12 @@ pub fn ensure_port_forward(
             "easytier-cli port-forward add {bind} -> {target} failed: {stderr}"
         )));
     }
+
+    existing.push(PortForwardEntry {
+        proto: "tcp".to_string(),
+        bind_addr: bind.clone(),
+        dst_addr: target,
+    });
 
     Ok((bind, local_port))
 }
@@ -735,9 +1102,11 @@ impl AssistSessionGuard {
             format!("{ASSIST_TARGET_IP}/24")
         };
 
-        let mut cmd = Command::new(&bins.core);
+        let mut cmd = hidden_cmd(&bins.core);
         cmd.args([
             "--no-tun",
+            "--latency-first",
+            "--enable-kcp-proxy",
             "--instance-name",
             &instance_name,
             "--rpc-portal",
@@ -898,5 +1267,15 @@ mod tests {
         assert_eq!(list[0].proto, "tcp");
         assert_eq!(list[0].bind_addr, "127.0.0.1:21299");
         assert_eq!(list[0].dst_addr, "10.127.251.2:21118");
+    }
+
+    #[test]
+    fn parses_windows_tasklist_pid_check() {
+        let found = "\"easytier-core.exe\",\"4812\",\"Console\",\"1\",\"18,432 K\"\r\n";
+        assert!(parse_windows_tasklist_has_pid(found, 4812));
+        assert!(!parse_windows_tasklist_has_pid(found, 9999));
+
+        let not_found = "INFO: No tasks are running which match the specified criteria.\r\n";
+        assert!(!parse_windows_tasklist_has_pid(not_found, 4812));
     }
 }

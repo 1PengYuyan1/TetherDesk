@@ -39,6 +39,10 @@ pub enum RuntimeMode {
     System,
 }
 
+fn default_true() -> bool {
+    true
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct NetworkConfig {
     pub network_name: String,
@@ -56,6 +60,15 @@ pub struct NetworkConfig {
     /// Optional human-friendly label for this network.
     pub display_name: Option<String>,
     pub created_at: DateTime<Utc>,
+    /// Prefer lowest-latency path (even over relay) for responsive RustDesk & SSH sessions.
+    #[serde(default = "default_true")]
+    pub latency_first: bool,
+    /// Proxy TCP streams (RustDesk 21118 / SSH 22) over KCP to resist cross-ISP packet loss.
+    #[serde(default = "default_true")]
+    pub enable_kcp_proxy: bool,
+    /// Persist zero-TUN mode so daemon reloads preserve `--no-tun`.
+    #[serde(default)]
+    pub no_tun: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -306,8 +319,31 @@ impl TetherConfig {
         out.push_str("default_protocol = \"udp\"\n");
         out.push_str("enable_encryption = true\n");
         out.push_str("relay_network_whitelist = \"\"\n");
+        out.push_str(&format!("latency_first = {}\n", net.latency_first));
+        out.push_str(&format!("enable_kcp_proxy = {}\n", net.enable_kcp_proxy));
 
         Ok(out)
+    }
+
+    /// Returns a stable per-device identity string (OS machine fingerprint or persisted UUIDv4
+    /// under `~/.tetherdesk/node_id`) for collision-resistant deterministic IP allocation.
+    pub fn stable_device_id(&self) -> String {
+        if let Some(fp) = crate::platform::current_platform().machine_fingerprint() {
+            let trimmed = fp.trim();
+            if !trimmed.is_empty() {
+                return trimmed.to_string();
+            }
+        }
+        let id_path = self.data_dir.join("node_id");
+        if let Ok(existing) = fs::read_to_string(&id_path) {
+            let trimmed = existing.trim();
+            if !trimmed.is_empty() {
+                return trimmed.to_string();
+            }
+        }
+        let generated = uuid::Uuid::new_v4().to_string();
+        let _ = atomic_write_private(&id_path, generated.as_bytes());
+        generated
     }
 }
 
@@ -365,19 +401,44 @@ pub fn first_host_ip(subnet: &str) -> Result<Ipv4Addr> {
 /// Deterministically assigns a non-seed host IP (`.2 .. .250`) inside `subnet` based on hostname,
 /// preventing EasyTier DHCP from ever falling back to `10.126.126.1/24` if the seed node restarts.
 pub fn deterministic_member_ip(subnet: &str, hostname: &str) -> Result<Ipv4Addr> {
+    deterministic_member_ip_with_seed(subnet, hostname, "", &[])
+}
+
+/// Collision-resistant deterministic member IP allocator (`.2 .. .250`) using
+/// `blake3(hostname || 0x00 || machine_id)` with linear probing to skip `occupied_ips`.
+pub fn deterministic_member_ip_with_seed(
+    subnet: &str,
+    hostname: &str,
+    machine_id: &str,
+    occupied_ips: &[Ipv4Addr],
+) -> Result<Ipv4Addr> {
     let net: Ipv4Net = subnet
         .parse()
         .map_err(|e| TetherError::Config(format!("invalid subnet `{subnet}`: {e}")))?;
     let octets = net.network().octets();
-    let hash = blake3::hash(hostname.as_bytes());
-    let last = 2u8 + (hash.as_bytes()[0] % 248);
-    let host = Ipv4Addr::new(octets[0], octets[1], octets[2], last);
-    if !net.contains(&host) {
-        return Err(TetherError::Config(format!(
-            "subnet `{subnet}` cannot allocate member IP `{host}`"
-        )));
+    let mut hasher = blake3::Hasher::new();
+    hasher.update(hostname.as_bytes());
+    if !machine_id.is_empty() {
+        hasher.update(&[0u8]);
+        hasher.update(machine_id.as_bytes());
     }
-    Ok(host)
+    let hash = hasher.finalize();
+    // Spread across `.2 .. .250` (249 usable member slots; `.1` is reserved for seed node).
+    const SLOTS: usize = 249;
+    let seed = u16::from_be_bytes([hash.as_bytes()[0], hash.as_bytes()[1]]) as usize;
+    let start = seed % SLOTS;
+
+    for step in 0..SLOTS {
+        let last = 2u8 + ((start + step) % SLOTS) as u8;
+        let host = Ipv4Addr::new(octets[0], octets[1], octets[2], last);
+        if net.contains(&host) && !occupied_ips.contains(&host) {
+            return Ok(host);
+        }
+    }
+
+    Err(TetherError::Config(format!(
+        "subnet `{subnet}` has no available member IP outside occupied set"
+    )))
 }
 
 pub fn generate_network_credentials(custom_name: Option<&str>) -> (String, String) {
@@ -499,6 +560,9 @@ mod tests {
             peers: vec!["tcp://example.com:11010".into()],
             display_name: None,
             created_at: Utc::now(),
+            latency_first: true,
+            enable_kcp_proxy: true,
+            no_tun: false,
         });
         assert!(matches!(
             cfg.validate_isolation(),
@@ -533,14 +597,69 @@ mod tests {
             peers: vec!["tcp://public.easytier.top:11010".into()],
             display_name: Some("lab".into()),
             created_at: Utc::now(),
+            latency_first: true,
+            enable_kcp_proxy: true,
+            no_tun: true,
         });
         cfg.save().unwrap();
 
         let loaded = TetherConfig::load_from_dir(dir.path()).unwrap();
         assert_eq!(loaded.rpc_port, DEFAULT_ISOLATED_RPC_PORT);
+        assert!(loaded.network.as_ref().unwrap().no_tun);
         let toml_text = loaded.render_easytier_toml().unwrap();
         assert!(toml_text.contains("enable_encryption = true"));
+        assert!(toml_text.contains("latency_first = true"));
+        assert!(toml_text.contains("enable_kcp_proxy = true"));
         assert!(toml_text.contains("127.0.0.1:15899"));
         assert!(toml_text.contains("10.127.42.1/24"));
+    }
+
+    #[test]
+    fn deterministic_ip_separates_same_hostname_and_skips_occupied() {
+        let ip_a =
+            deterministic_member_ip_with_seed("10.127.42.0/24", "MacBook-Pro", "uuid-aaa", &[])
+                .unwrap();
+        let ip_b =
+            deterministic_member_ip_with_seed("10.127.42.0/24", "MacBook-Pro", "uuid-bbb", &[])
+                .unwrap();
+        assert_ne!(ip_a, ip_b);
+
+        let ip_a_next = deterministic_member_ip_with_seed(
+            "10.127.42.0/24",
+            "MacBook-Pro",
+            "uuid-aaa",
+            &[ip_a],
+        )
+        .unwrap();
+        assert_ne!(ip_a_next, ip_a);
+        assert_ne!(ip_a_next.octets()[3], 1);
+    }
+
+    #[test]
+    fn loads_legacy_config_without_transport_flags() {
+        let legacy_toml = r#"
+runtime_mode = "isolated"
+data_dir = "/tmp/tether-legacy"
+instance_name = "tetherdesk"
+rpc_port = 15899
+listener_port = 11110
+wg_port = 11111
+hostname = "devbox"
+service_name = "com.tetherdesk.core"
+
+[network]
+network_name = "tether-legacy"
+network_secret = "secret"
+subnet = "10.127.42.0/24"
+dhcp = false
+fixed_ip = "10.127.42.1"
+peers = ["tcp://public.easytier.top:11010"]
+created_at = "2026-01-01T00:00:00Z"
+"#;
+        let parsed: TetherConfig = toml::from_str(legacy_toml).expect("legacy config should parse");
+        let net = parsed.network.unwrap();
+        assert!(net.latency_first);
+        assert!(net.enable_kcp_proxy);
+        assert!(!net.no_tun);
     }
 }
