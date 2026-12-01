@@ -14,6 +14,8 @@ use serde::{Deserialize, Serialize};
 use crate::error::{Result, TetherError};
 
 pub const TOKEN_PREFIX: &str = "tether://v1:";
+/// Default Assist session TTL: 2 hours (prevents forgotten ephemeral assist tokens from lingering).
+pub const DEFAULT_ASSIST_TTL_SECS: u64 = 7200;
 const ENVELOPE_PLAIN: u8 = 0x00;
 const ENVELOPE_PIN_AEAD: u8 = 0x01;
 const SALT_LEN: usize = 16;
@@ -44,9 +46,20 @@ pub struct TokenPayload {
     pub assist_target_ip: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub assist_target_port: Option<u16>,
+    /// Optional Unix epoch timestamp (seconds) when this token was minted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub issued_at: Option<i64>,
+    /// Optional Unix epoch timestamp (seconds) after which decoding this token is rejected.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires_at: Option<i64>,
 }
 
 impl TokenPayload {
+    pub fn remaining_ttl_secs(&self) -> Option<i64> {
+        let exp = self.expires_at?;
+        Some(exp - chrono::Utc::now().timestamp())
+    }
+
     pub fn validate(&self) -> Result<()> {
         if self.version != 1 {
             return Err(TetherError::Token(format!(
@@ -63,6 +76,13 @@ impl TokenPayload {
             return Err(TetherError::Token(
                 "token contains no bootstrap peers".into(),
             ));
+        }
+        if let Some(exp) = self.expires_at {
+            if chrono::Utc::now().timestamp() > exp {
+                return Err(TetherError::Token(
+                    "token has expired — ask the host to generate a fresh code".into(),
+                ));
+            }
         }
         if let Some(pk) = &self.ssh_pubkey {
             let trimmed = pk.trim();
@@ -289,6 +309,8 @@ mod tests {
             ssh_pubkey: Some("ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAITestKey user@mac".into()),
             assist_target_ip: None,
             assist_target_port: None,
+            issued_at: Some(chrono::Utc::now().timestamp()),
+            expires_at: None,
         }
     }
 
@@ -346,4 +368,25 @@ mod tests {
         assert!(!uni.trim().is_empty());
     }
 
+    #[test]
+    fn rejects_expired_token_and_accepts_future_ttl() {
+        let mut expired = sample_payload();
+        expired.expires_at = Some(chrono::Utc::now().timestamp() - 60);
+        assert!(encode_token(&expired, None).is_err());
+
+        // Simulate decoding an already-minted expired payload
+        let raw_json = serde_json::to_vec(&expired).unwrap();
+        let compressed = zlib_compress(&raw_json).unwrap();
+        let mut env = vec![ENVELOPE_PLAIN];
+        env.extend_from_slice(&compressed);
+        let tok = format!("{TOKEN_PREFIX}{}", URL_SAFE_NO_PAD.encode(env));
+        let err = decode_token(&tok, None).unwrap_err();
+        assert!(err.to_string().contains("expired"));
+
+        let mut valid = sample_payload();
+        valid.expires_at = Some(chrono::Utc::now().timestamp() + 3600);
+        let tok_ok = encode_token(&valid, None).unwrap();
+        let dec = decode_token(&tok_ok, None).unwrap();
+        assert!(dec.remaining_ttl_secs().unwrap() > 3500);
+    }
 }

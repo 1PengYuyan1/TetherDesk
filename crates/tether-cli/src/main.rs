@@ -23,7 +23,7 @@ use tether_core::peers;
 use tether_core::platform::{current_platform, occupied_ipv4_subnets, OsKind};
 use tether_core::rustdesk::{self, RUSTDESK_DIRECT_PORT};
 use tether_core::ssh::{self, SshHostEntry};
-use tether_core::token::{self, TokenMode, TokenPayload};
+use tether_core::token::{self, TokenMode, TokenPayload, DEFAULT_ASSIST_TTL_SECS};
 
 #[derive(Parser)]
 #[command(
@@ -152,6 +152,9 @@ struct PackArgs {
     /// Protect exported token with a 6-digit PIN
     #[arg(long)]
     pin: bool,
+    /// Optional token expiration time in seconds (default: no expiry for Mesh invites)
+    #[arg(long)]
+    ttl: Option<u64>,
     /// Also print a scannable terminal QR code for the pairing token
     #[arg(long)]
     qr: bool,
@@ -188,6 +191,9 @@ struct AssistHostArgs {
     /// Extra peer URI(s) to probe
     #[arg(long = "peer")]
     extra_peers: Vec<String>,
+    /// Assist token & session TTL in seconds (default: 7200 = 2 hours; 0 disables expiry)
+    #[arg(long, default_value_t = DEFAULT_ASSIST_TTL_SECS)]
+    ttl: u64,
     /// Automatically exit after N seconds (useful for automated verification)
     #[arg(long)]
     timeout: Option<u64>,
@@ -446,6 +452,8 @@ async fn cmd_init(args: InitArgs) -> Result<()> {
         ssh_pubkey,
         assist_target_ip: None,
         assist_target_port: None,
+        issued_at: Some(Utc::now().timestamp()),
+        expires_at: None,
     };
 
     let pin = args.pin.then(token::generate_pin);
@@ -686,6 +694,7 @@ async fn cmd_pack(args: PackArgs) -> Result<()> {
         .flatten()
         .map(|k| k.raw_line);
 
+    let now_ts = Utc::now().timestamp();
     let payload = TokenPayload {
         version: 1,
         mode: TokenMode::Mesh,
@@ -697,6 +706,8 @@ async fn cmd_pack(args: PackArgs) -> Result<()> {
         ssh_pubkey,
         assist_target_ip: None,
         assist_target_port: None,
+        issued_at: Some(now_ts),
+        expires_at: args.ttl.filter(|&t| t > 0).map(|t| now_ts + t as i64),
     };
 
     let pin = args.pin.then(token::generate_pin);
@@ -761,6 +772,7 @@ async fn cmd_assist(args: AssistArgs) -> Result<()> {
                 output: None,
                 os: None,
                 extra_peers: Vec::new(),
+                ttl: DEFAULT_ASSIST_TTL_SECS,
                 timeout: None,
                 json: false,
             })
@@ -779,6 +791,8 @@ async fn cmd_assist_host(args: AssistHostArgs) -> Result<()> {
     let local_port = easytier::pick_free_local_port(args.port);
     let rpc_port = easytier::pick_free_local_port(DEFAULT_ASSIST_RPC_PORT);
 
+    let now_ts = Utc::now().timestamp();
+    let expires_at = (args.ttl > 0).then(|| now_ts + args.ttl as i64);
     let payload = TokenPayload {
         version: 1,
         mode: TokenMode::Assist,
@@ -790,6 +804,8 @@ async fn cmd_assist_host(args: AssistHostArgs) -> Result<()> {
         ssh_pubkey: None,
         assist_target_ip: Some(ASSIST_TARGET_IP.to_string()),
         assist_target_port: Some(RUSTDESK_DIRECT_PORT),
+        issued_at: Some(now_ts),
+        expires_at,
     };
 
     let pin = args.pin.then(token::generate_pin);
@@ -868,7 +884,8 @@ async fn cmd_assist_host(args: AssistHostArgs) -> Result<()> {
         println!("Press Ctrl+C to end the session and automatically tear down the tunnel.");
     }
 
-    wait_until_ctrl_c_or_timeout(args.timeout).await;
+    let effective_timeout = args.timeout.or_else(|| (args.ttl > 0).then_some(args.ttl));
+    wait_until_ctrl_c_or_timeout(effective_timeout).await;
     guard.stop();
     if !args.json {
         println!(
@@ -937,7 +954,12 @@ async fn cmd_assist_join(args: AssistJoinArgs) -> Result<()> {
     );
     println!("Press Ctrl+C to end assistance immediately and restore clean state.");
 
-    wait_until_ctrl_c_or_timeout(args.timeout).await;
+    let effective_timeout = args.timeout.or_else(|| {
+        payload
+            .remaining_ttl_secs()
+            .and_then(|s| u64::try_from(s.max(1)).ok())
+    });
+    wait_until_ctrl_c_or_timeout(effective_timeout).await;
     guard.stop();
 
     if let Some((path, bytes)) = rd_backup {

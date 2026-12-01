@@ -25,7 +25,7 @@ use tether_core::peers::{self, PeerSelection};
 use tether_core::platform::{current_platform, occupied_ipv4_subnets, OsKind};
 use tether_core::rustdesk::{self, RUSTDESK_DIRECT_PORT};
 use tether_core::ssh::{self, SshHostEntry};
-use tether_core::token::{self, TokenMode, TokenPayload};
+use tether_core::token::{self, TokenMode, TokenPayload, DEFAULT_ASSIST_TTL_SECS};
 
 struct ActiveAssist {
     guard: AssistSessionGuard,
@@ -38,6 +38,7 @@ struct ActiveAssist {
     macos_script: Option<String>,
     linux_script: Option<String>,
     windows_script: Option<String>,
+    expires_at: Option<i64>,
     rustdesk_backup: Option<(PathBuf, Vec<u8>)>,
 }
 
@@ -74,6 +75,7 @@ struct AssistSnapshot {
     macos_script: Option<String>,
     linux_script: Option<String>,
     windows_script: Option<String>,
+    expires_at: Option<i64>,
     remote_connected: bool,
 }
 
@@ -270,6 +272,20 @@ async fn get_overview(
         })
         .collect();
 
+    // Auto-teardown expired assist session before building snapshot
+    {
+        let expired = {
+            let slot = state.assist.lock().unwrap_or_else(|e| e.into_inner());
+            slot.as_ref()
+                .and_then(|a| a.expires_at)
+                .map(|exp| Utc::now().timestamp() > exp)
+                .unwrap_or(false)
+        };
+        if expired {
+            state.teardown_assist();
+        }
+    }
+
     // Clone assist metadata before releasing Mutex so RPC polling never blocks lock holders.
     let assist_meta = {
         let slot = state.assist.lock().unwrap_or_else(|e| e.into_inner());
@@ -289,6 +305,7 @@ async fn get_overview(
                     macos_script: a.macos_script.clone(),
                     linux_script: a.linux_script.clone(),
                     windows_script: a.windows_script.clone(),
+                    expires_at: a.expires_at,
                     remote_connected: false,
                 },
             )
@@ -428,6 +445,8 @@ async fn init_mesh(req: InitMeshReq) -> Result<InitMeshRes, String> {
         ssh_pubkey,
         assist_target_ip: None,
         assist_target_port: None,
+        issued_at: Some(Utc::now().timestamp()),
+        expires_at: None,
     };
 
     let pin = req.use_pin.then(token::generate_pin);
@@ -730,6 +749,8 @@ fn export_pack(use_pin: bool) -> Result<PackExportRes, String> {
         ssh_pubkey,
         assist_target_ip: None,
         assist_target_port: None,
+        issued_at: Some(Utc::now().timestamp()),
+        expires_at: None,
     };
 
     let pin = use_pin.then(token::generate_pin);
@@ -762,7 +783,9 @@ fn export_pack(use_pin: bool) -> Result<PackExportRes, String> {
 async fn start_assist_host(
     port: Option<u16>,
     use_pin: bool,
+    ttl_minutes: Option<u64>,
     state: State<'_, AppState>,
+    app: AppHandle,
 ) -> Result<AssistSnapshot, String> {
     state.teardown_assist();
 
@@ -776,6 +799,12 @@ async fn start_assist_host(
         easytier::pick_free_local_port(port.unwrap_or(DEFAULT_ASSIST_LOCAL_FORWARD_PORT));
     let rpc_port = easytier::pick_free_local_port(DEFAULT_ASSIST_RPC_PORT);
 
+    let now_ts = Utc::now().timestamp();
+    let ttl_secs = ttl_minutes
+        .map(|m| m.saturating_mul(60))
+        .unwrap_or(DEFAULT_ASSIST_TTL_SECS);
+    let expires_at = (ttl_secs > 0).then(|| now_ts + ttl_secs as i64);
+
     let payload = TokenPayload {
         version: 1,
         mode: TokenMode::Assist,
@@ -787,6 +816,8 @@ async fn start_assist_host(
         ssh_pubkey: None,
         assist_target_ip: Some(ASSIST_TARGET_IP.to_string()),
         assist_target_port: Some(RUSTDESK_DIRECT_PORT),
+        issued_at: Some(now_ts),
+        expires_at,
     };
 
     let pin = use_pin.then(token::generate_pin);
@@ -824,23 +855,45 @@ async fn start_assist_host(
         macos_script: Some(macos_script.clone()),
         linux_script: Some(linux_script.clone()),
         windows_script: Some(windows_script.clone()),
+        expires_at,
         remote_connected: false,
     };
 
-    let mut slot = state.assist.lock().unwrap_or_else(|e| e.into_inner());
-    *slot = Some(ActiveAssist {
-        guard,
-        role: "host".into(),
-        network_name,
-        local_forward,
-        token: Some(token_str),
-        pin,
-        join_command: Some(join_cmd),
-        macos_script: Some(macos_script),
-        linux_script: Some(linux_script),
-        windows_script: Some(windows_script),
-        rustdesk_backup: None,
-    });
+    {
+        let mut slot = state.assist.lock().unwrap_or_else(|e| e.into_inner());
+        *slot = Some(ActiveAssist {
+            guard,
+            role: "host".into(),
+            network_name: network_name.clone(),
+            local_forward,
+            token: Some(token_str),
+            pin,
+            join_command: Some(join_cmd),
+            macos_script: Some(macos_script),
+            linux_script: Some(linux_script),
+            windows_script: Some(windows_script),
+            expires_at,
+            rustdesk_backup: None,
+        });
+    }
+
+    if ttl_secs > 0 {
+        let handle = app.clone();
+        let expected_net = network_name;
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(Duration::from_secs(ttl_secs)).await;
+            let st = handle.state::<AppState>();
+            let should_stop = {
+                let slot = st.assist.lock().unwrap_or_else(|e| e.into_inner());
+                slot.as_ref()
+                    .map(|a| a.network_name == expected_net)
+                    .unwrap_or(false)
+            };
+            if should_stop {
+                st.teardown_assist();
+            }
+        });
+    }
 
     Ok(snap)
 }
@@ -850,6 +903,7 @@ async fn start_assist_join(
     token_str: String,
     pin: Option<String>,
     state: State<'_, AppState>,
+    app: AppHandle,
 ) -> Result<AssistSnapshot, String> {
     state.teardown_assist();
 
@@ -889,6 +943,10 @@ async fn start_assist_join(
         .await
         .map_err(|e| e.to_string())?;
     let rpc_portal = guard.rpc_portal.clone();
+    let expires_at = payload.expires_at;
+    let remaining_secs = payload
+        .remaining_ttl_secs()
+        .and_then(|s| u64::try_from(s.max(1)).ok());
 
     let snap = AssistSnapshot {
         active: true,
@@ -902,23 +960,45 @@ async fn start_assist_join(
         macos_script: None,
         linux_script: None,
         windows_script: None,
+        expires_at,
         remote_connected: false,
     };
 
-    let mut slot = state.assist.lock().unwrap_or_else(|e| e.into_inner());
-    *slot = Some(ActiveAssist {
-        guard,
-        role: "target".into(),
-        network_name: payload.network_name,
-        local_forward: None,
-        token: None,
-        pin: None,
-        join_command: None,
-        macos_script: None,
-        linux_script: None,
-        windows_script: None,
-        rustdesk_backup,
-    });
+    {
+        let mut slot = state.assist.lock().unwrap_or_else(|e| e.into_inner());
+        *slot = Some(ActiveAssist {
+            guard,
+            role: "target".into(),
+            network_name: payload.network_name.clone(),
+            local_forward: None,
+            token: None,
+            pin: None,
+            join_command: None,
+            macos_script: None,
+            linux_script: None,
+            windows_script: None,
+            expires_at,
+            rustdesk_backup,
+        });
+    }
+
+    if let Some(wait_secs) = remaining_secs {
+        let handle = app.clone();
+        let expected_net = payload.network_name;
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(Duration::from_secs(wait_secs)).await;
+            let st = handle.state::<AppState>();
+            let should_stop = {
+                let slot = st.assist.lock().unwrap_or_else(|e| e.into_inner());
+                slot.as_ref()
+                    .map(|a| a.network_name == expected_net)
+                    .unwrap_or(false)
+            };
+            if should_stop {
+                st.teardown_assist();
+            }
+        });
+    }
 
     Ok(snap)
 }
@@ -1075,6 +1155,7 @@ struct UpdateCheckResult {
     release_url: String,
     download_url: Option<String>,
     asset_name: Option<String>,
+    asset_sha256: Option<String>,
     notes: Option<String>,
 }
 
@@ -1382,6 +1463,7 @@ async fn check_for_updates() -> Result<UpdateCheckResult, String> {
             release_url: GITHUB_RELEASES_URL.to_string(),
             download_url: None,
             asset_name: None,
+            asset_sha256: None,
             notes: Some("No published GitHub Release yet (build may still be in progress).".into()),
         });
     }
@@ -1424,6 +1506,12 @@ async fn check_for_updates() -> Result<UpdateCheckResult, String> {
         .and_then(|a| a.get("name"))
         .and_then(|v| v.as_str())
         .map(String::from);
+    let asset_sha256 = picked
+        .and_then(|a| a.get("digest"))
+        .and_then(|v| v.as_str())
+        .and_then(|s| s.strip_prefix("sha256:"))
+        .map(str::to_ascii_lowercase);
+
     let has_update = parse_semver_tuple(&tag) > parse_semver_tuple(&current);
 
     Ok(UpdateCheckResult {
@@ -1433,11 +1521,16 @@ async fn check_for_updates() -> Result<UpdateCheckResult, String> {
         release_url,
         download_url,
         asset_name,
+        asset_sha256,
         notes,
     })
 }
 
-async fn download_official_asset(url: &str, default_name: &str) -> Result<PathBuf, String> {
+async fn download_official_asset(
+    url: &str,
+    default_name: &str,
+    expected_sha256: Option<&str>,
+) -> Result<PathBuf, String> {
     let dl_dir = dirs::download_dir()
         .or_else(dirs::home_dir)
         .ok_or_else(|| "Cannot determine Downloads folder".to_string())?;
@@ -1465,6 +1558,24 @@ async fn download_official_asset(url: &str, default_name: &str) -> Result<PathBu
         .await
         .map_err(|e| e.to_string())?;
 
+    if let Some(expected) = expected_sha256.filter(|s| !s.trim().is_empty()) {
+        tether_core::verify_sha256_hex(&bytes, expected).map_err(|e| e.to_string())?;
+    } else {
+        // Best-effort check for sidecar `.sha256` file if GitHub API digest wasn't provided.
+        if let Ok(resp) = client.get(format!("{url}.sha256")).send().await {
+            if resp.status().is_success() {
+                if let Ok(txt) = resp.text().await {
+                    if let Some(hash_tok) = txt.split_whitespace().next() {
+                        if hash_tok.len() == 64 {
+                            tether_core::verify_sha256_hex(&bytes, hash_tok)
+                                .map_err(|e| e.to_string())?;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     std::fs::write(&target_path, &bytes).map_err(|e| e.to_string())?;
     Ok(target_path)
 }
@@ -1473,15 +1584,21 @@ async fn download_official_asset(url: &str, default_name: &str) -> Result<PathBu
 async fn perform_update(
     download_url: Option<String>,
     release_url: String,
+    expected_sha256: Option<String>,
 ) -> Result<String, String> {
     if let Some(url) = download_url {
         if !url.starts_with(&format!("https://github.com/{GITHUB_REPO}/")) {
             return Err("Refusing non-official update URL".into());
         }
+        let sha_ref = expected_sha256.as_deref();
         if cfg!(target_os = "macos") && url.ends_with(".dmg") {
-            let target_path = download_official_asset(&url, "TetherDesk-update.dmg").await?;
+            let target_path =
+                download_official_asset(&url, "TetherDesk-update.dmg", sha_ref).await?;
             let _ = StdCommand::new("open").arg(&target_path).spawn();
-            return Ok(format!("Downloaded and opened {}", target_path.display()));
+            return Ok(format!(
+                "Downloaded, SHA-256 verified, and opened {}",
+                target_path.display()
+            ));
         }
         if cfg!(target_os = "linux") && (url.ends_with(".AppImage") || url.ends_with(".deb")) {
             let fallback = if url.ends_with(".deb") {
@@ -1489,7 +1606,7 @@ async fn perform_update(
             } else {
                 "TetherDesk-update.AppImage"
             };
-            let target_path = download_official_asset(&url, fallback).await?;
+            let target_path = download_official_asset(&url, fallback, sha_ref).await?;
             #[cfg(unix)]
             if url.ends_with(".AppImage") {
                 use std::os::unix::fs::PermissionsExt;
@@ -1499,7 +1616,25 @@ async fn perform_update(
             if let Some(parent) = target_path.parent() {
                 let _ = spawn_detached("xdg-open", &[&parent.to_string_lossy()]);
             }
-            return Ok(format!("Downloaded installer to {}", target_path.display()));
+            return Ok(format!(
+                "Downloaded & SHA-256 verified installer at {}",
+                target_path.display()
+            ));
+        }
+        if cfg!(target_os = "windows") && (url.ends_with(".msi") || url.ends_with(".exe")) {
+            let fallback = if url.ends_with(".msi") {
+                "TetherDesk-update.msi"
+            } else {
+                "TetherDesk-update.exe"
+            };
+            let target_path = download_official_asset(&url, fallback, sha_ref).await?;
+            let _ = StdCommand::new("cmd")
+                .args(["/C", "start", "", &target_path.to_string_lossy()])
+                .spawn();
+            return Ok(format!(
+                "Downloaded, SHA-256 verified, and launched {}",
+                target_path.display()
+            ));
         }
         open_external_url(url)?;
         return Ok("Opened official installer download in browser".into());

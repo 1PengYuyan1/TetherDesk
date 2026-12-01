@@ -359,6 +359,14 @@
                   <span data-i18n="assist.optPort">映射端口</span>
                   <input id="assist-port" type="number" value="21128" />
                 </label>
+                <label>
+                  <span data-i18n="assist.optTtl">自动过期时长</span>
+                  <select id="assist-ttl" class="input-select">
+                    <option value="30">30 min</option>
+                    <option value="120" selected>2 hours</option>
+                    <option value="360">6 hours</option>
+                  </select>
+                </label>
                 <label class="checkbox">
                   <input type="checkbox" id="assist-pin" />
                   <span data-i18n="mesh.optPin">6 位 PIN 加密</span>

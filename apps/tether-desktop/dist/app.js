@@ -100,6 +100,8 @@ const I18N = {
     "assist.joinBtn": "接受协助",
     "assist.joining": "连接中…",
     "assist.optPort": "映射端口",
+    "assist.optTtl": "自动过期时长",
+    "assist.expiresIn": "剩余 {m} 分钟自动断开",
     "assist.readyHost": "协助通道已就绪",
     "assist.peerJoined": "对方已连上",
     "assist.peerWaiting": "等待对方输入口令…",
@@ -268,6 +270,8 @@ const I18N = {
     "assist.joinBtn": "Accept Assist",
     "assist.joining": "Connecting…",
     "assist.optPort": "Local forward port",
+    "assist.optTtl": "Auto-expire after",
+    "assist.expiresIn": "Auto-closes in {m}m",
     "assist.readyHost": "Assist Tunnel Ready",
     "assist.peerJoined": "Peer Connected",
     "assist.peerWaiting": "Waiting for peer…",
@@ -1012,10 +1016,17 @@ function renderAssistPanel(assist) {
     const connBadge = assist.remote_connected
       ? `<span class="badge pass">${t("assist.peerJoined")}</span>`
       : `<span class="badge warn">${t("assist.peerWaiting")}</span>`;
+    const ttlBadge = assist.expires_at
+      ? `<span class="badge warn">${escapeHtml(
+          t("assist.expiresIn", {
+            m: Math.max(1, Math.ceil((assist.expires_at - Math.floor(Date.now() / 1000)) / 60)),
+          })
+        )}</span>`
+      : "";
     panel.innerHTML = `
       <div class="card-header">
         <h3>${t("assist.readyHost")}</h3>
-        ${connBadge}
+        <div class="actions">${ttlBadge}${connBadge}</div>
       </div>
       ${assist.pin ? `<div class="pin-banner">PIN: <strong>${escapeHtml(assist.pin)}</strong></div>` : ""}
       <div class="invite-body-split">
@@ -1091,7 +1102,8 @@ document.getElementById("btn-assist-host").onclick = async (e) => {
   try {
     const port = parseInt(document.getElementById("assist-port").value, 10) || 21128;
     const usePin = document.getElementById("assist-pin").checked;
-    const snap = await invoke("start_assist_host", { port, usePin });
+    const ttlMinutes = parseInt(document.getElementById("assist-ttl")?.value || "120", 10) || 120;
+    const snap = await invoke("start_assist_host", { port, usePin, ttlMinutes });
     renderAssistPanel(snap);
     showToast(t("toast.assistStarted"));
   } catch (err) {
@@ -1459,6 +1471,7 @@ document.getElementById("btn-do-update").onclick = async (e) => {
     const msg = await invoke("perform_update", {
       downloadUrl: latestUpdateInfo.download_url,
       releaseUrl: latestUpdateInfo.release_url,
+      expectedSha256: latestUpdateInfo.asset_sha256 || null,
     });
     showToast(msg);
   } catch (err) {

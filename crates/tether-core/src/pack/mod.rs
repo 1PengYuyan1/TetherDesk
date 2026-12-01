@@ -386,6 +386,8 @@ mod tests {
             ssh_pubkey: None,
             assist_target_ip: Some("10.127.250.2".into()),
             assist_target_port: Some(21118),
+            issued_at: None,
+            expires_at: None,
         };
         let script = render_assist_target_script(&payload, ScriptOs::MacOs);
         assert!(script.contains("--no-tun"));
@@ -407,6 +409,8 @@ mod tests {
             ssh_pubkey: None,
             assist_target_ip: Some("10.127.250.2".into()),
             assist_target_port: Some(21118),
+            issued_at: None,
+            expires_at: None,
         };
         let script = render_assist_target_script(&payload, ScriptOs::Windows);
         assert!(script.contains("--no-tun"));
