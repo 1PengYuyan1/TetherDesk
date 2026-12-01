@@ -210,7 +210,9 @@ async fn get_overview(
                     .map(|d| SshHostEntry {
                         alias: d.ssh_alias.clone(),
                         hostname_ip: d.ssh_host.clone(),
-                        user: cfg.device_pref(&d.hostname).and_then(|p| p.ssh_user.clone()),
+                        user: cfg
+                            .device_pref(&d.hostname)
+                            .and_then(|p| p.ssh_user.clone()),
                         port: d.ssh_port,
                     })
                     .collect();
@@ -1061,7 +1063,9 @@ async fn apply_doctor_fix(kind: String) -> Result<String, String> {
                 .map(|d| SshHostEntry {
                     alias: d.ssh_alias,
                     hostname_ip: d.ssh_host,
-                    user: cfg.device_pref(&d.hostname).and_then(|p| p.ssh_user.clone()),
+                    user: cfg
+                        .device_pref(&d.hostname)
+                        .and_then(|p| p.ssh_user.clone()),
                     port: d.ssh_port,
                 })
                 .collect();
@@ -1651,8 +1655,8 @@ async fn open_device_ide(
     ide_kind: String,
     remote_dir: Option<String>,
 ) -> Result<String, String> {
-    let kind = IdeKind::parse_str(&ide_kind)
-        .ok_or_else(|| format!("Unsupported IDE `{ide_kind}`"))?;
+    let kind =
+        IdeKind::parse_str(&ide_kind).ok_or_else(|| format!("Unsupported IDE `{ide_kind}`"))?;
     let cfg = TetherConfig::load_or_default().map_err(|e| e.to_string())?;
     let node = easytier::query_node_status_async(&cfg).await;
     if node.running {
@@ -1665,7 +1669,9 @@ async fn open_device_ide(
                 .map(|d| SshHostEntry {
                     alias: d.ssh_alias.clone(),
                     hostname_ip: d.ssh_host.clone(),
-                    user: cfg.device_pref(&d.hostname).and_then(|p| p.ssh_user.clone()),
+                    user: cfg
+                        .device_pref(&d.hostname)
+                        .and_then(|p| p.ssh_user.clone()),
                     port: d.ssh_port,
                 })
                 .collect();
@@ -1674,12 +1680,10 @@ async fn open_device_ide(
             }
         }
     }
-    let dir = remote_dir
-        .filter(|s| !s.trim().is_empty())
-        .or_else(|| {
-            cfg.device_pref(&hostname)
-                .and_then(|p| p.remote_dir.clone())
-        });
+    let dir = remote_dir.filter(|s| !s.trim().is_empty()).or_else(|| {
+        cfg.device_pref(&hostname)
+            .and_then(|p| p.remote_dir.clone())
+    });
     ide::launch_ide_remote_ssh(kind, &ssh_alias, dir.as_deref()).map_err(|e| e.to_string())
 }
 
@@ -1714,7 +1718,9 @@ async fn save_device_pref(req: SaveDevicePrefReq) -> Result<DevicePreference, St
                 .map(|d| SshHostEntry {
                     alias: d.ssh_alias.clone(),
                     hostname_ip: d.ssh_host.clone(),
-                    user: cfg.device_pref(&d.hostname).and_then(|p| p.ssh_user.clone()),
+                    user: cfg
+                        .device_pref(&d.hostname)
+                        .and_then(|p| p.ssh_user.clone()),
                     port: d.ssh_port,
                 })
                 .collect();
@@ -1724,10 +1730,7 @@ async fn save_device_pref(req: SaveDevicePrefReq) -> Result<DevicePreference, St
         }
     }
 
-    Ok(cfg
-        .device_pref(&req.hostname)
-        .cloned()
-        .unwrap_or_default())
+    Ok(cfg.device_pref(&req.hostname).cloned().unwrap_or_default())
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -1937,7 +1940,10 @@ fn open_external_url(url: String) -> Result<(), String> {
     let allowed = url.starts_with("https://github.com/1PengYuyan1/TetherDesk")
         || url.starts_with("http://127.0.0.1:");
     if !allowed {
-        return Err("Only official TetherDesk GitHub URLs or local 127.0.0.1 forwarded ports are permitted".into());
+        return Err(
+            "Only official TetherDesk GitHub URLs or local 127.0.0.1 forwarded ports are permitted"
+                .into(),
+        );
     }
     #[cfg(target_os = "macos")]
     {
@@ -2005,7 +2011,9 @@ fn show_main_window(app: &AppHandle) {
 }
 
 pub fn run() {
-    let initial_deeplink = std::env::args().skip(1).find(|a| a.starts_with("tether://"));
+    let initial_deeplink = std::env::args()
+        .skip(1)
+        .find(|a| a.starts_with("tether://"));
     let app_state = AppState {
         assist: Mutex::new(None),
         pending_deeplink: Mutex::new(initial_deeplink),

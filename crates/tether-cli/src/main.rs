@@ -382,7 +382,9 @@ async fn cmd_init(args: InitArgs) -> Result<()> {
 
     let (public_peers, custom_peers) = if args.private_only {
         if args.extra_peers.is_empty() {
-            bail!("--private-only requires at least one private node via `--peer tcp://host:11010`");
+            bail!(
+                "--private-only requires at least one private node via `--peer tcp://host:11010`"
+            );
         }
         (Vec::new(), args.extra_peers.clone())
     } else {
@@ -990,8 +992,8 @@ async fn wait_until_ctrl_c_or_timeout(timeout_secs: Option<u64>) {
 async fn cmd_list(args: ListArgs) -> Result<()> {
     let cfg = TetherConfig::load_or_default()?;
     let node_status = easytier::query_node_status_async(&cfg).await;
-    let rows = easytier::inspect_mesh_devices(&cfg, &node_status, Duration::from_millis(750))
-        .await?;
+    let rows =
+        easytier::inspect_mesh_devices(&cfg, &node_status, Duration::from_millis(750)).await?;
 
     // Automatically & losslessly sync `~/.ssh/config` managed block for remote online mesh peers
     let mut ssh_synced = false;
@@ -1002,7 +1004,9 @@ async fn cmd_list(args: ListArgs) -> Result<()> {
             .map(|r| SshHostEntry {
                 alias: r.ssh_alias.clone(),
                 hostname_ip: r.ssh_host.clone(),
-                user: cfg.device_pref(&r.hostname).and_then(|p| p.ssh_user.clone()),
+                user: cfg
+                    .device_pref(&r.hostname)
+                    .and_then(|p| p.ssh_user.clone()),
                 port: r.ssh_port,
             })
             .collect();
@@ -1083,28 +1087,29 @@ async fn cmd_open(args: OpenArgs) -> Result<()> {
     let node_status = easytier::query_node_status_async(&cfg).await;
 
     // Allow direct `127.0.0.1:<port>` (Assist mode) without requiring active mesh lookup
-    let (resolved_ip, matched_hostname, direct_override) =
-        if args.host.starts_with("127.0.0.1:") || args.host.contains(':') {
-            (args.host.clone(), None, true)
-        } else if args.host.parse::<Ipv4Addr>().is_ok() {
-            (args.host.clone(), None, false)
-        } else {
-            let peers_list = easytier::query_peers_async(&cfg).await?;
-            let query = args.host.to_lowercase();
-            let matched = peers_list.into_iter().find(|p| {
-                !p.is_public_server
-                    && (p.hostname.to_lowercase() == query
-                        || ssh::alias_for_host(&p.hostname) == query
-                        || p.ipv4 == args.host)
-            });
-            match matched {
+    let (resolved_ip, matched_hostname, direct_override) = if args.host.starts_with("127.0.0.1:")
+        || args.host.contains(':')
+    {
+        (args.host.clone(), None, true)
+    } else if args.host.parse::<Ipv4Addr>().is_ok() {
+        (args.host.clone(), None, false)
+    } else {
+        let peers_list = easytier::query_peers_async(&cfg).await?;
+        let query = args.host.to_lowercase();
+        let matched = peers_list.into_iter().find(|p| {
+            !p.is_public_server
+                && (p.hostname.to_lowercase() == query
+                    || ssh::alias_for_host(&p.hostname) == query
+                    || p.ipv4 == args.host)
+        });
+        match matched {
                 Some(p) if !p.ipv4.is_empty() => (p.ipv4, Some(p.hostname), false),
                 _ => bail!(
                     "Device `{}` not found in active TetherDesk mesh. Run `tether list` to see online devices.",
                     args.host
                 ),
             }
-        };
+    };
 
     if let Some(ide_raw) = &args.ide {
         let kind = IdeKind::parse_str(ide_raw).ok_or_else(|| {
@@ -1124,7 +1129,9 @@ async fn cmd_open(args: OpenArgs) -> Result<()> {
                 .map(|d| SshHostEntry {
                     alias: d.ssh_alias.clone(),
                     hostname_ip: d.ssh_host.clone(),
-                    user: cfg.device_pref(&d.hostname).and_then(|p| p.ssh_user.clone()),
+                    user: cfg
+                        .device_pref(&d.hostname)
+                        .and_then(|p| p.ssh_user.clone()),
                     port: d.ssh_port,
                 })
                 .collect();
@@ -1353,7 +1360,10 @@ async fn cmd_peers(args: PeersArgs) -> Result<()> {
                 )?;
                 net.peers = selection.combined.clone();
                 cfg.save()?;
-                reloaded_pid = easytier::reload_mesh_daemon_if_running(&cfg).await.ok().flatten();
+                reloaded_pid = easytier::reload_mesh_daemon_if_running(&cfg)
+                    .await
+                    .ok()
+                    .flatten();
             }
 
             if json {
@@ -1447,9 +1457,12 @@ async fn cmd_forward(args: ForwardArgs) -> Result<()> {
                 return Ok(());
             }
             let mut table = Table::new();
-            table
-                .load_preset(UTF8_FULL_CONDENSED)
-                .set_header(vec!["Proto", "Local Bind", "Remote Target", "Label"]);
+            table.load_preset(UTF8_FULL_CONDENSED).set_header(vec![
+                "Proto",
+                "Local Bind",
+                "Remote Target",
+                "Label",
+            ]);
             for f in &live {
                 let label = saved
                     .iter()

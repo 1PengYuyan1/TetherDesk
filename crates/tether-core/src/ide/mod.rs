@@ -132,15 +132,12 @@ pub fn launch_ide_remote_ssh(
             "invalid SSH alias for IDE launch: `{alias}`"
         )));
     }
-    let clean_dir = remote_dir
-        .map(str::trim)
-        .filter(|s| !s.is_empty());
+    let clean_dir = remote_dir.map(str::trim).filter(|s| !s.is_empty());
 
     // Prefer native CLI `--remote ssh-remote+<alias> [dir]` if installed in PATH.
     if let Some(cli_bin) = find_ide_cli(kind) {
         let mut cmd = Command::new(&cli_bin);
-        cmd.arg("--remote")
-            .arg(format!("ssh-remote+{alias}"));
+        cmd.arg("--remote").arg(format!("ssh-remote+{alias}"));
         if let Some(dir) = clean_dir {
             cmd.arg(dir);
         }

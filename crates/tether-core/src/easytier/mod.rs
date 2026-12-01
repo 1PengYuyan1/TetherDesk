@@ -1099,7 +1099,8 @@ pub fn add_custom_port_forward(
 
     let bins =
         find_binaries(cfg).ok_or_else(|| TetherError::EasyTier("easytier-cli not found".into()))?;
-    let wanted = preferred_local_port.unwrap_or_else(|| preferred_forward_port(remote_ip, remote_port));
+    let wanted =
+        preferred_local_port.unwrap_or_else(|| preferred_forward_port(remote_ip, remote_port));
     let local_port = pick_free_local_port(wanted);
     let bind = format!("127.0.0.1:{local_port}");
 
@@ -1196,7 +1197,9 @@ pub fn read_kernel_log_tail(cfg: &TetherConfig, max_lines: usize) -> String {
 
 /// Downloads the latest official EasyTier release into `~/.tetherdesk/bin/` (with SHA256 check)
 /// and reloads the isolated mesh daemon if it is currently running.
-pub async fn upgrade_official_binaries(cfg: &TetherConfig) -> Result<(EasyTierBinaries, Option<u32>)> {
+pub async fn upgrade_official_binaries(
+    cfg: &TetherConfig,
+) -> Result<(EasyTierBinaries, Option<u32>)> {
     cfg.validate_isolation()?;
     let was_running = query_node_status_async(cfg).await;
     if was_running.running {

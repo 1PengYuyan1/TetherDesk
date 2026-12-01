@@ -146,7 +146,12 @@ impl PlatformAdapter for WindowsPlatform {
             PathBuf::from(r"C:\Program Files (x86)\RustDesk\rustdesk.exe"),
         ];
         if let Some(local_app) = dirs::data_local_dir() {
-            candidates.push(local_app.join("Programs").join("RustDesk").join("rustdesk.exe"));
+            candidates.push(
+                local_app
+                    .join("Programs")
+                    .join("RustDesk")
+                    .join("rustdesk.exe"),
+            );
         }
         for p in candidates {
             if p.is_file() {
@@ -319,12 +324,7 @@ pub fn parse_windows_ipconfig(output: &str) -> Vec<NetworkInterfaceInfo> {
         }
         let trimmed = line.trim();
         if let Some((_, rhs)) = trimmed.split_once(':') {
-            let candidate = rhs
-                .trim()
-                .split('(')
-                .next()
-                .unwrap_or("")
-                .trim();
+            let candidate = rhs.trim().split('(').next().unwrap_or("").trim();
             if let Ok(ip) = candidate.parse::<Ipv4Addr>() {
                 if let Some(prev_ip) = pending_ip.take() {
                     // Treat this second IPv4 line as subnet mask if valid mask octets (starts with 255/254/252/248/240/224/192/128)
@@ -398,7 +398,10 @@ pub fn parse_windows_firewall_json(raw: &str) -> FirewallStatus {
         };
     };
     let enabled = val.get("enabled").and_then(|v| v.as_bool());
-    let allowed = val.get("allowed").and_then(|v| v.as_bool()).unwrap_or(false);
+    let allowed = val
+        .get("allowed")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
     let profiles = val
         .get("activeProfiles")
         .and_then(|v| v.as_str())

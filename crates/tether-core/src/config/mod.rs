@@ -854,13 +854,9 @@ mod tests {
                 .unwrap();
         assert_ne!(ip_a, ip_b);
 
-        let ip_a_next = deterministic_member_ip_with_seed(
-            "10.127.42.0/24",
-            "MacBook-Pro",
-            "uuid-aaa",
-            &[ip_a],
-        )
-        .unwrap();
+        let ip_a_next =
+            deterministic_member_ip_with_seed("10.127.42.0/24", "MacBook-Pro", "uuid-aaa", &[ip_a])
+                .unwrap();
         assert_ne!(ip_a_next, ip_a);
         assert_ne!(ip_a_next.octets()[3], 1);
     }
