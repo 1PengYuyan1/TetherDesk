@@ -899,11 +899,29 @@ const GITHUB_RELEASES_URL: &str = "https://github.com/1PengYuyan1/TetherDesk/rel
 const GITHUB_LATEST_API: &str =
     "https://api.github.com/repos/1PengYuyan1/TetherDesk/releases/latest";
 
+const DEFAULT_THEME: &str = "obsidian-mist";
+const VALID_THEMES: &[&str] = &[
+    "obsidian-mist",
+    "aurora-midnight",
+    "titanium-dusk",
+    "deep-sequoia",
+];
+
+fn default_theme() -> String {
+    DEFAULT_THEME.to_string()
+}
+
+fn is_valid_theme(theme: &str) -> bool {
+    VALID_THEMES.contains(&theme)
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct AppSettings {
     language: String,
     auto_update: bool,
     autostart: bool,
+    #[serde(default = "default_theme")]
+    theme: String,
     version: String,
     releases_url: String,
 }
@@ -914,6 +932,7 @@ impl Default for AppSettings {
             language: "zh".to_string(),
             auto_update: true,
             autostart: false,
+            theme: default_theme(),
             version: env!("CARGO_PKG_VERSION").to_string(),
             releases_url: GITHUB_RELEASES_URL.to_string(),
         }
@@ -925,6 +944,7 @@ struct UpdateSettingsReq {
     language: Option<String>,
     auto_update: Option<bool>,
     autostart: Option<bool>,
+    theme: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -1056,6 +1076,9 @@ fn load_app_settings() -> AppSettings {
     if settings.language != "en" && settings.language != "zh" {
         settings.language = "zh".to_string();
     }
+    if !is_valid_theme(&settings.theme) {
+        settings.theme = default_theme();
+    }
     settings
 }
 
@@ -1087,6 +1110,11 @@ fn update_settings(req: UpdateSettingsReq) -> Result<AppSettings, String> {
     if let Some(auto_s) = req.autostart {
         set_os_autostart(auto_s)?;
         cur.autostart = is_autostart_enabled();
+    }
+    if let Some(theme) = req.theme {
+        if is_valid_theme(&theme) {
+            cur.theme = theme;
+        }
     }
     save_app_settings(&cur)?;
     Ok(cur)
@@ -1538,5 +1566,20 @@ mod tests {
     fn compares_semver_tuples() {
         assert!(parse_semver_tuple("v0.3.0") > parse_semver_tuple("0.2.0"));
         assert_eq!(parse_semver_tuple("v0.2.0"), parse_semver_tuple("0.2.0"));
+    }
+
+    #[test]
+    fn deserializes_legacy_settings_with_default_theme() {
+        let legacy = r#"{
+            "language": "zh",
+            "auto_update": true,
+            "autostart": false,
+            "version": "0.2.1",
+            "releases_url": "https://github.com/1PengYuyan1/TetherDesk/releases"
+        }"#;
+        let parsed: AppSettings = serde_json::from_str(legacy).expect("legacy json should parse");
+        assert_eq!(parsed.theme, DEFAULT_THEME);
+        assert!(is_valid_theme("aurora-midnight"));
+        assert!(!is_valid_theme("unknown-theme"));
     }
 }

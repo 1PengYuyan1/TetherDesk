@@ -8,6 +8,31 @@
 </head>
 <body>
   <div class="ambient-bg" aria-hidden="true"></div>
+
+  <!-- macOS Atmospheric Gradient & 60fps Sculpted Glowing Apple Logo Stage -->
+  <div class="mac-backdrop" id="mac-backdrop" aria-hidden="true">
+    <div class="mac-gradient-layer"></div>
+    <div class="mac-aurora-orb mac-orb-1"></div>
+    <div class="mac-aurora-orb mac-orb-2"></div>
+    <div class="mac-aurora-orb mac-orb-3"></div>
+    <div class="mac-horizon-mist"></div>
+    <canvas id="mac-logo-canvas" class="mac-logo-canvas"></canvas>
+    <div class="mac-backdrop-vignette"></div>
+  </div>
+
+  <!-- macOS Showcase Exit Overlay (active only in Backdrop Showcase mode) -->
+  <div class="mac-showcase-overlay" id="mac-showcase-overlay" aria-hidden="true">
+    <div class="mac-showcase-caption">
+      <div class="mac-showcase-title">TetherDesk</div>
+      <div class="mac-showcase-meta">
+        <span id="showcase-theme-label">Obsidian Mist</span>
+        <span>·</span>
+        <span data-i18n="mac.showcaseSub">60fps RGB Timewarp · Liquid Glass</span>
+      </div>
+      <div class="mac-showcase-hint" data-i18n="mac.showcaseHint">点击任意处或按 Esc 返回界面</div>
+    </div>
+  </div>
+
   <div class="drag-region" id="window-drag-region" data-tauri-drag-region></div>
 
   <!-- Linux-only frameless dark titanium window controls & resize grips (hidden on macOS/Windows) -->
@@ -102,6 +127,17 @@
         </button>
 
         <div class="nav-spacer"></div>
+
+        <!-- macOS Dynamic Apple ↔ Finder Logo (borderless, directly above Settings) -->
+        <button
+          class="mac-sidebar-logo-slot"
+          id="btn-sidebar-logo"
+          type="button"
+          title="点击全屏赏景 / Click for Backdrop Showcase"
+          aria-label="Apple Dynamic Logo Showcase"
+        >
+          <canvas id="mac-sidebar-logo-canvas"></canvas>
+        </button>
 
         <button class="nav-btn" data-view="settings">
           <span class="nav-ico">
@@ -244,6 +280,7 @@
             <span id="connected-net-info" class="muted small mono"></span>
           </div>
           <div id="devices-cards" class="device-grid"></div>
+
         </div>
       </section>
 
@@ -340,6 +377,7 @@
             <pre id="doctor-yaml" class="code-block"></pre>
           </div>
         </details>
+
       </section>
 
       <!-- VIEW 4: PEERS -->
@@ -354,6 +392,7 @@
             <button class="btn primary" id="btn-apply-peers" data-i18n="peers.applyBtn">切换最优</button>
           </div>
         </header>
+
 
         <div id="peers-summary" class="card hidden"></div>
 
@@ -386,6 +425,33 @@
         </header>
 
         <div class="card settings-card">
+          <div class="setting-row mac-only-row">
+            <div>
+              <div class="setting-label" data-i18n="settings.themeTitle">渐变主题</div>
+              <div class="muted small" data-i18n="settings.themeDesc">macOS 液态玻璃与光影背景氛围</div>
+            </div>
+            <div class="theme-picker" id="settings-theme-picker" role="radiogroup">
+              <button class="theme-chip active" data-theme="obsidian-mist" type="button">
+                <span class="theme-chip-dot swatch-obsidian-mist"></span>
+                <span data-i18n="theme.obsidianMist">曜黑银雾</span>
+              </button>
+              <button class="theme-chip" data-theme="aurora-midnight" type="button">
+                <span class="theme-chip-dot swatch-aurora-midnight"></span>
+                <span data-i18n="theme.auroraMidnight">极光深空</span>
+              </button>
+              <button class="theme-chip" data-theme="titanium-dusk" type="button">
+                <span class="theme-chip-dot swatch-titanium-dusk"></span>
+                <span data-i18n="theme.titaniumDusk">钛金暮光</span>
+              </button>
+              <button class="theme-chip" data-theme="deep-sequoia" type="button">
+                <span class="theme-chip-dot swatch-deep-sequoia"></span>
+                <span data-i18n="theme.deepSequoia">碧海幽蓝</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="divider mac-only-row"></div>
+
           <div class="setting-row">
             <div>
               <div class="setting-label" data-i18n="settings.langTitle">界面语言</div>
@@ -454,6 +520,53 @@
         </div>
       </section>
     </main>
+  </div>
+
+  <!-- macOS Floating Liquid Glass Capsule Dock -->
+  <div class="mac-glass-dock" id="mac-glass-dock" aria-label="Ambient Theme & Backdrop">
+    <button class="dock-icon-btn" id="btn-theme-prev" type="button" title="Previous Theme" aria-label="Previous Theme">
+      <svg width="13" height="13" viewBox="0 0 16 16" fill="currentColor">
+        <path d="M10.4 3.4a.75.75 0 0 1 0 1.06L6.86 8l3.54 3.54a.75.75 0 1 1-1.06 1.06L5.27 8.53a.75.75 0 0 1 0-1.06l4.07-4.07a.75.75 0 0 1 1.06 0z" />
+      </svg>
+    </button>
+    <button class="dock-icon-btn" id="btn-logo-motion" type="button" title="Pause / Play Logo" aria-label="Pause or Play Logo">
+      <svg id="icon-motion-pause" width="12" height="12" viewBox="0 0 16 16" fill="currentColor">
+        <rect x="3.5" y="2.8" width="3.1" height="10.4" rx="1.1" />
+        <rect x="9.4" y="2.8" width="3.1" height="10.4" rx="1.1" />
+      </svg>
+      <svg id="icon-motion-play" class="hidden" width="12" height="12" viewBox="0 0 16 16" fill="currentColor">
+        <path d="M4.3 2.9a.75.75 0 0 1 1.13-.65l7.9 4.95a.75.75 0 0 1 0 1.28l-7.9 4.95a.75.75 0 0 1-1.13-.64V2.9z" />
+      </svg>
+    </button>
+    <button class="dock-icon-btn" id="btn-theme-next" type="button" title="Next Theme" aria-label="Next Theme">
+      <svg width="13" height="13" viewBox="0 0 16 16" fill="currentColor">
+        <path d="M5.6 3.4a.75.75 0 0 1 1.06 0l4.07 4.07a.75.75 0 0 1 0 1.06L6.66 12.6a.75.75 0 1 1-1.06-1.06L9.14 8 5.6 4.46a.75.75 0 0 1 0-1.06z" />
+      </svg>
+    </button>
+
+    <button class="dock-preview-pill" id="btn-showcase-toggle" type="button" title="沉浸预览动态 Logo / Toggle Backdrop Showcase">
+      <span class="dock-mini-stage">
+        <canvas id="mac-mini-logo-canvas" width="96" height="60"></canvas>
+      </span>
+      <span class="dock-meta">
+        <span class="dock-title" id="dock-theme-name">曜黑银雾</span>
+        <span class="dock-sub" id="dock-theme-sub" data-i18n="mac.dockSub">Apple Logo · 60fps</span>
+      </span>
+    </button>
+
+    <div class="dock-swatches" id="dock-swatches" role="radiogroup" aria-label="Gradient Theme">
+      <button class="dock-swatch swatch-obsidian-mist active" data-theme="obsidian-mist" type="button" title="曜黑银雾"></button>
+      <button class="dock-swatch swatch-aurora-midnight" data-theme="aurora-midnight" type="button" title="极光深空"></button>
+      <button class="dock-swatch swatch-titanium-dusk" data-theme="titanium-dusk" type="button" title="钛金暮光"></button>
+      <button class="dock-swatch swatch-deep-sequoia" data-theme="deep-sequoia" type="button" title="碧海幽蓝"></button>
+    </div>
+
+    <button class="dock-icon-btn dock-showcase-btn" id="btn-showcase-expand" type="button" title="沉浸预览 / Backdrop Showcase" aria-label="Toggle Showcase">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="2.5" y="4.5" width="14" height="10" rx="2" />
+        <path d="M16.5 9.5h3a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2h-10a2 2 0 0 1-2-2v-3" />
+      </svg>
+    </button>
   </div>
 
   <div id="toast" class="toast hidden"></div>

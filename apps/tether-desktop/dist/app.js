@@ -123,6 +123,15 @@ const I18N = {
     "settings.foundUpdate": "发现新版本 v{latest}（当前 v{cur}）",
     "settings.releasesDesc": "查看历史版本、更新日志与全平台安装包",
     "settings.openReleasesBtn": "打开 Releases ↗",
+    "settings.themeTitle": "渐变主题",
+    "settings.themeDesc": "macOS 液态玻璃与光影背景氛围",
+    "theme.obsidianMist": "曜黑银雾",
+    "theme.auroraMidnight": "极光深空",
+    "theme.titaniumDusk": "钛金暮光",
+    "theme.deepSequoia": "碧海幽蓝",
+    "mac.dockSub": "Apple Logo · 60fps",
+    "mac.showcaseSub": "60fps RGB 光影 · 液态玻璃",
+    "mac.showcaseHint": "点击任意处或按 Esc 返回界面",
     "toast.created": "网络已创建",
     "toast.joined": "已加入网络",
     "toast.stopped": "已断开连接",
@@ -254,6 +263,15 @@ const I18N = {
     "settings.foundUpdate": "v{latest} available (current v{cur})",
     "settings.releasesDesc": "Browse versions, changelogs, and installers",
     "settings.openReleasesBtn": "Open Releases ↗",
+    "settings.themeTitle": "Gradient Theme",
+    "settings.themeDesc": "macOS Liquid Glass & ambient backdrop mood",
+    "theme.obsidianMist": "Obsidian Mist",
+    "theme.auroraMidnight": "Aurora Midnight",
+    "theme.titaniumDusk": "Titanium Dusk",
+    "theme.deepSequoia": "Deep Sequoia",
+    "mac.dockSub": "Apple Logo · 60fps",
+    "mac.showcaseSub": "60fps RGB Timewarp · Liquid Glass",
+    "mac.showcaseHint": "Click anywhere or press Esc to return",
     "toast.created": "Network created",
     "toast.joined": "Joined network",
     "toast.stopped": "Disconnected",
@@ -269,10 +287,103 @@ const I18N = {
 };
 
 let currentLang = "zh";
+let currentTheme = "obsidian-mist";
 let currentSettings = null;
 let latestOverview = null;
 let latestUpdateInfo = null;
 let currentInvite = { token: "", command: "", pin: null };
+
+const MAC_THEMES = [
+  {
+    id: "obsidian-mist",
+    i18nKey: "theme.obsidianMist",
+    aura: "rgba(218, 224, 240, 0.18)",
+    coreFillTop: "rgba(18, 20, 28, 0.22)",
+    coreFillBottom: "rgba(6, 7, 11, 0.36)",
+    rimRgb: "234, 238, 250",
+    coreTint: "rgba(255, 255, 255, 0.96)",
+    rgbWarm: "rgba(255, 142, 74, 0.30)",
+    rgbCool: "rgba(110, 176, 255, 0.26)",
+    ember: "rgba(255, 168, 86, 0.65)",
+  },
+  {
+    id: "aurora-midnight",
+    i18nKey: "theme.auroraMidnight",
+    aura: "rgba(138, 168, 255, 0.26)",
+    coreFillTop: "rgba(22, 30, 82, 0.22)",
+    coreFillBottom: "rgba(9, 13, 38, 0.38)",
+    rimRgb: "198, 218, 255",
+    coreTint: "rgba(232, 242, 255, 0.98)",
+    rgbWarm: "rgba(214, 126, 255, 0.34)",
+    rgbCool: "rgba(74, 222, 255, 0.32)",
+    ember: "rgba(214, 146, 255, 0.68)",
+  },
+  {
+    id: "titanium-dusk",
+    i18nKey: "theme.titaniumDusk",
+    aura: "rgba(255, 198, 160, 0.22)",
+    coreFillTop: "rgba(56, 38, 32, 0.22)",
+    coreFillBottom: "rgba(19, 12, 11, 0.38)",
+    rimRgb: "255, 228, 208",
+    coreTint: "rgba(255, 246, 238, 0.98)",
+    rgbWarm: "rgba(255, 142, 86, 0.36)",
+    rgbCool: "rgba(226, 176, 248, 0.24)",
+    ember: "rgba(255, 180, 108, 0.72)",
+  },
+  {
+    id: "deep-sequoia",
+    i18nKey: "theme.deepSequoia",
+    aura: "rgba(98, 232, 218, 0.22)",
+    coreFillTop: "rgba(16, 56, 62, 0.22)",
+    coreFillBottom: "rgba(5, 20, 24, 0.38)",
+    rimRgb: "190, 248, 240",
+    coreTint: "rgba(234, 255, 250, 0.98)",
+    rgbWarm: "rgba(255, 186, 112, 0.24)",
+    rgbCool: "rgba(68, 242, 218, 0.36)",
+    ember: "rgba(126, 248, 228, 0.66)",
+  },
+];
+
+function getMacThemeMeta(id) {
+  return MAC_THEMES.find((x) => x.id === id) || MAC_THEMES[0];
+}
+
+function updateThemeLabels() {
+  const meta = getMacThemeMeta(currentTheme);
+  const label = t(meta.i18nKey);
+  const dockTitle = document.getElementById("dock-theme-name");
+  if (dockTitle) dockTitle.textContent = label;
+  const showcaseLabel = document.getElementById("showcase-theme-label");
+  if (showcaseLabel) showcaseLabel.textContent = label;
+}
+
+function applyMacTheme(themeId, persist = false) {
+  const meta = getMacThemeMeta(themeId);
+  currentTheme = meta.id;
+  document.body.dataset.macTheme = currentTheme;
+  try {
+    localStorage.setItem("tetherdesk_mac_theme", currentTheme);
+  } catch {
+    // ignore storage errors
+  }
+  document.querySelectorAll("#settings-theme-picker .theme-chip").forEach((el) => {
+    el.classList.toggle("active", el.dataset.theme === currentTheme);
+  });
+  document.querySelectorAll("#dock-swatches .dock-swatch").forEach((el) => {
+    el.classList.toggle("active", el.dataset.theme === currentTheme);
+  });
+  updateThemeLabels();
+
+  if (persist && invoke) {
+    invoke("update_settings", {
+      req: { language: null, auto_update: null, autostart: null, theme: currentTheme },
+    })
+      .then((updated) => {
+        currentSettings = updated;
+      })
+      .catch(() => {});
+  }
+}
 
 function t(key, vars = {}) {
   const dict = I18N[currentLang] || I18N.zh;
@@ -294,6 +405,7 @@ function applyI18n() {
   document.querySelectorAll("#lang-segmented .seg-btn").forEach((btn) => {
     btn.classList.toggle("active", btn.dataset.lang === currentLang);
   });
+  updateThemeLabels();
   if (latestOverview) renderOverview(latestOverview);
   if (latestUpdateInfo) renderUpdateInfo(latestUpdateInfo);
 }
@@ -466,6 +578,59 @@ document.getElementById("btn-init-mesh").onclick = async (e) => {
         fixed_ip: document.getElementById("init-ip").value.trim() || null,
         use_pin: document.getElementById("init-pin").checked,
         no_tun: document.getElementById("init-notun").checked,
+      },
+    });
+    showInviteBanner(match ? match[1] : res.command, res.command, res.pin);
+  } catch (err) {
+    showToast(String(err), true);
+  }
+};
+
+window.openDevice = async (target, viaSsh) => {
+  try {
+    await invoke("open_device", { target, viaSsh });
+    showToast(viaSsh ? t("toast.openingSsh") : t("toast.openingRd"));
+  } catch (err) {
+    showToast(String(err), true);
+  }
+};
+
+document.getElementById("btn-refresh-mesh").onclick = async () => {
+  await refreshOverview(true);
+};
+
+document.getElementById("btn-stop-mesh").onclick = async () => {
+  try {
+    await invoke("stop_mesh");
+    document.getElementById("invite-banner").classList.add("hidden");
+    showToast(t("toast.stopped"));
+    await refreshOverview(false);
+  } catch (err) {
+    showToast(String(err), true);
+  }
+};
+
+document.getElementById("btn-init-mesh").onclick = async (e) => {
+  const btn = e.currentTarget;
+  btn.disabled = true;
+  btn.textContent = t("mesh.creating");
+  try {
+    const customPeerRaw = document.getElementById("init-custom-peer")?.value?.trim() || "";
+    const customPeers = customPeerRaw
+      ? customPeerRaw
+          .split(/[\s,]+/)
+          .map((s) => s.trim())
+          .filter(Boolean)
+      : [];
+    const res = await invoke("init_mesh", {
+      req: {
+        name: document.getElementById("init-name").value.trim() || null,
+        subnet: null,
+        fixed_ip: document.getElementById("init-ip").value.trim() || null,
+        use_pin: document.getElementById("init-pin").checked,
+        no_tun: document.getElementById("init-notun").checked,
+        custom_peers: customPeers,
+        private_only: Boolean(document.getElementById("init-private-only")?.checked),
       },
     });
     showInviteBanner(res.token, res.join_command, res.pin);
@@ -774,11 +939,17 @@ document.getElementById("btn-apply-peers").onclick = () => probePeersUi(true);
 
 // ===== SETTINGS, LANGUAGE, AUTOSTART & GITHUB RELEASES UPDATER =====
 async function loadSettings() {
-  if (!invoke) return;
+  if (!invoke) {
+    applyI18n();
+    return;
+  }
   try {
     const s = await invoke("get_settings");
     currentSettings = s;
     currentLang = s.language === "en" ? "en" : "zh";
+    if (s.theme) {
+      applyMacTheme(s.theme, false);
+    }
     document.getElementById("toggle-autostart").checked = Boolean(s.autostart);
     document.getElementById("toggle-autoupdate").checked = Boolean(s.auto_update);
     document.getElementById("sidebar-version").textContent = `v${s.version}`;
@@ -800,7 +971,7 @@ document.querySelectorAll("#lang-segmented .seg-btn").forEach((btn) => {
     applyI18n();
     try {
       currentSettings = await invoke("update_settings", {
-        req: { language: lang, auto_update: null, autostart: null },
+        req: { language: lang, auto_update: null, autostart: null, theme: null },
       });
       showToast(t("toast.saved"));
     } catch (err) {
@@ -813,7 +984,7 @@ document.getElementById("toggle-autostart").addEventListener("change", async (e)
   const checked = e.target.checked;
   try {
     currentSettings = await invoke("update_settings", {
-      req: { language: null, auto_update: null, autostart: checked },
+      req: { language: null, auto_update: null, autostart: checked, theme: null },
     });
     e.target.checked = Boolean(currentSettings.autostart);
     showToast(checked ? t("toast.autostartOn") : t("toast.autostartOff"));
@@ -827,7 +998,7 @@ document.getElementById("toggle-autoupdate").addEventListener("change", async (e
   const checked = e.target.checked;
   try {
     currentSettings = await invoke("update_settings", {
-      req: { language: null, auto_update: checked, autostart: null },
+      req: { language: null, auto_update: checked, autostart: null, theme: null },
     });
     showToast(t("toast.saved"));
   } catch (err) {
@@ -915,17 +1086,679 @@ document.getElementById("btn-open-releases").onclick = () => openExternal(RELEAS
 document.getElementById("btn-sidebar-releases").onclick = () => openExternal(RELEASES_URL);
 document.getElementById("btn-open-repo").onclick = () => openExternal(REPO_URL);
 
-// ===== LINUX FRAMELESS WINDOW CHROME =====
+// ===== PLATFORM CHROME (macOS LIQUID GLASS & LINUX FRAMELESS) =====
 function updateMaximizeIcon(isMaximized) {
   document.body.classList.toggle("window-maximized", Boolean(isMaximized));
   document.getElementById("icon-win-max")?.classList.toggle("hidden", Boolean(isMaximized));
   document.getElementById("icon-win-restore")?.classList.toggle("hidden", !isMaximized);
 }
 
+let macExperienceInitialized = false;
+
+function initMacExperience() {
+  if (macExperienceInitialized) return;
+  macExperienceInitialized = true;
+
+  document.body.classList.add("platform-macos");
+
+  // Restore saved gradient theme immediately (before async settings resolve)
+  let initialTheme = currentTheme;
+  try {
+    const saved = localStorage.getItem("tetherdesk_mac_theme");
+    if (saved) initialTheme = saved;
+  } catch {
+    // ignore
+  }
+  applyMacTheme(initialTheme, false);
+
+  // Settings theme picker & floating dock theme swatches
+  const bindThemeButtons = (selector) => {
+    document.querySelectorAll(selector).forEach((btn) => {
+      btn.addEventListener("click", () => {
+        applyMacTheme(btn.dataset.theme, true);
+      });
+    });
+  };
+  bindThemeButtons("#settings-theme-picker .theme-chip");
+  bindThemeButtons("#dock-swatches .dock-swatch");
+
+  const cycleTheme = (delta) => {
+    const idx = MAC_THEMES.findIndex((x) => x.id === currentTheme);
+    const next = MAC_THEMES[(idx + delta + MAC_THEMES.length) % MAC_THEMES.length];
+    applyMacTheme(next.id, true);
+  };
+  document.getElementById("btn-theme-prev")?.addEventListener("click", () => cycleTheme(-1));
+  document.getElementById("btn-theme-next")?.addEventListener("click", () => cycleTheme(1));
+
+  // Cursor-tracking Apple Liquid Glass glare on glass cards
+  document.addEventListener(
+    "pointermove",
+    (e) => {
+      const card = e.target?.closest?.(".card, .device-card");
+      if (!card) return;
+      const rect = card.getBoundingClientRect();
+      card.style.setProperty("--mx", `${e.clientX - rect.left}px`);
+      card.style.setProperty("--my", `${e.clientY - rect.top}px`);
+    },
+    { passive: true }
+  );
+
+  // Showcase mode toggle (fades cards so the 60fps glowing Apple ↔ Finder logo takes center stage)
+  let showcaseActive = false;
+  const setShowcase = (active) => {
+    showcaseActive = Boolean(active);
+    document.body.classList.toggle("mac-showcase", showcaseActive);
+  };
+  document.getElementById("btn-sidebar-logo")?.addEventListener("click", () => {
+    setShowcase(!showcaseActive);
+  });
+  document.getElementById("btn-showcase-toggle")?.addEventListener("click", () => {
+    setShowcase(!showcaseActive);
+  });
+  document.getElementById("btn-showcase-expand")?.addEventListener("click", () => {
+    setShowcase(!showcaseActive);
+  });
+  document.getElementById("mac-showcase-overlay")?.addEventListener("click", () => {
+    setShowcase(false);
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && showcaseActive) {
+      setShowcase(false);
+    }
+  });
+
+  // Pause / play motion control
+  let motionPaused = window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches || false;
+  const syncMotionIcons = () => {
+    document.getElementById("icon-motion-pause")?.classList.toggle("hidden", motionPaused);
+    document.getElementById("icon-motion-play")?.classList.toggle("hidden", !motionPaused);
+  };
+  syncMotionIcons();
+  document.getElementById("btn-logo-motion")?.addEventListener("click", () => {
+    motionPaused = !motionPaused;
+    syncMotionIcons();
+  });
+
+  // ===== 60fps BACKDROP-STYLE APPLE LOGO ↔ FINDER FACE ORBITAL ECLIPSE ENGINE =====
+  // Faithfully mirrors Backdrop's 13.2s 60fps RGB-timewarp loop:
+  //   Act 1 (0.0s–6.2s): Glowing bitten Apple Logo with orbital rim-light sweep
+  //   Pause (6.2s–6.7s): Velvet eclipse beat
+  //   Act 2 (6.7s–12.7s): Sculpted Finder smiling face with right-to-left light sweep & split-chin line
+  //   Pause (12.7s–13.2s): Seamless loop back to Apple Logo
+  const showcaseCanvas = document.getElementById("mac-logo-canvas");
+  const sidebarCanvas = document.getElementById("mac-sidebar-logo-canvas");
+  const miniCanvas = document.getElementById("mac-mini-logo-canvas");
+  if (!sidebarCanvas && !showcaseCanvas) return;
+
+  const showcaseCtx = showcaseCanvas ? showcaseCanvas.getContext("2d") : null;
+  const sidebarCtx = sidebarCanvas ? sidebarCanvas.getContext("2d") : null;
+  const miniCtx = miniCanvas ? miniCanvas.getContext("2d") : null;
+
+  // Canonical Apple logo SVG geometry (viewBox 0 0 814 1000, centered at 407, 515)
+  const APPLE_BODY_PATH = new Path2D(
+    "M 788.1 340.9 c -5.8 4.5 -108.2 62.2 -108.2 190.5 c 0 148.4 130.3 200.9 134.2 202.2 c -0.6 3.2 -20.7 71.9 -68.7 141.9 c -42.8 61.6 -87.5 123.1 -155.5 123.1 s -85.5 -39.5 -164 -39.5 c -76.5 0 -103.7 40.8 -165.9 40.8 s -105.6 -57.1 -155.5 -127.4 C 46.7 790.7 0 663 0 541.8 c 0 -194.4 126.4 -297.5 250.8 -297.5 c 66.1 0 121.2 43.4 162.7 43.4 c 39.5 0 101.1 -46 176.3 -46 c 28.5 0 130.9 2.6 198.3 99.2 z"
+  );
+  const APPLE_LEAF_PATH = new Path2D(
+    "M 554.1 159.4 c 31.1 -36.9 53.1 -88.1 53.1 -139.3 c 0 -7.1 -0.6 -14.3 -1.9 -20.1 c -50.6 1.9 -110.8 33.7 -147.1 75.8 c -28.5 32.4 -55.1 83.6 -55.1 135.5 c 0 7.8 1.3 15.6 1.9 18.1 c 3.2 0.6 8.4 1.3 13.6 1.3 c 45.4 0 102.5 -30.4 135.5 -71.3 z"
+  );
+
+  let width = 1060;
+  let height = 700;
+  let sbW = 202;
+  let sbH = 152;
+  let dpr = Math.min(window.devicePixelRatio || 1, 2);
+
+  const resize = () => {
+    dpr = Math.min(window.devicePixelRatio || 1, 2);
+    width = window.innerWidth;
+    height = window.innerHeight;
+    if (showcaseCanvas) {
+      showcaseCanvas.width = Math.max(1, Math.round(width * dpr));
+      showcaseCanvas.height = Math.max(1, Math.round(height * dpr));
+    }
+    if (sidebarCanvas) {
+      const rect = sidebarCanvas.getBoundingClientRect();
+      sbW = Math.max(140, Math.round(rect.width || 202));
+      sbH = Math.max(100, Math.round(rect.height || 152));
+      sidebarCanvas.width = Math.max(1, Math.round(sbW * dpr));
+      sidebarCanvas.height = Math.max(1, Math.round(sbH * dpr));
+    }
+  };
+  resize();
+  window.addEventListener("resize", resize);
+
+  // Smooth cursor parallax state
+  let targetMouseX = 0;
+  let targetMouseY = 0;
+  let mouseX = 0;
+  let mouseY = 0;
+  window.addEventListener(
+    "pointermove",
+    (e) => {
+      targetMouseX = (e.clientX / Math.max(1, width) - 0.5) * 2;
+      targetMouseY = (e.clientY / Math.max(1, height) - 0.5) * 2;
+    },
+    { passive: true }
+  );
+
+  const CYCLE_DURATION = 13.2;
+  // Start inside Act 1 so the iconic glowing Apple Logo greets the user immediately
+  let simTime = 1.85;
+  let lastTs = performance.now();
+  let lastPhaseName = "";
+
+  function clamp01(v) {
+    return v < 0 ? 0 : v > 1 ? 1 : v;
+  }
+
+  function smoothstep(edge0, edge1, x) {
+    const t = clamp01((x - edge0) / (edge1 - edge0));
+    return t * t * (3 - 2 * t);
+  }
+
+  // ---- ACT 1 RENDERER: ORBITAL ECLIPSE APPLE LOGO ----
+  function drawEclipseApple(c, cx, cy, R, p, vis, palette, isMini) {
+    if (vis <= 0.005) return;
+
+    // Orbital light rotates smoothly around the apple perimeter across Act 1
+    // p=0: right/bottom-left spark -> p=0.45: top & right bite -> p=0.72: luminous left cheek -> p=1: eclipse out
+    const angle = 0.25 + p * Math.PI * 1.95;
+    const lx = Math.cos(angle);
+    const ly = Math.sin(angle);
+    const scale = R / 470;
+
+    c.save();
+    c.translate(cx, cy);
+    c.globalAlpha = vis;
+
+    // 1. Soft directional outer halo (strongest along the lit cheek, like Backdrop frames 5–7)
+    if (!isMini) {
+      const hx = lx * R * 0.44;
+      const hy = ly * R * 0.36;
+      const haloGrad = c.createRadialGradient(hx, hy, R * 0.12, hx, hy, R * 1.48);
+      haloGrad.addColorStop(0, palette.aura);
+      haloGrad.addColorStop(0.42, "rgba(255, 255, 255, 0.08)");
+      haloGrad.addColorStop(1, "rgba(0, 0, 0, 0)");
+      c.fillStyle = haloGrad;
+      c.beginPath();
+      c.arc(hx, hy, R * 1.48, 0, Math.PI * 2);
+      c.fill();
+    }
+
+    // Transform into Apple SVG path coordinate space centered on (407, 515)
+    c.save();
+    c.scale(scale, scale);
+    c.translate(-407, -515);
+
+    // Directional linear gradient spanning across the Apple silhouette along orbital light vector
+    const gSpan = 560;
+    const gStartX = 407 - lx * gSpan;
+    const gStartY = 515 - ly * gSpan;
+    const gEndX = 407 + lx * gSpan;
+    const gEndY = 515 + ly * gSpan;
+
+    // During reveal/fade, narrow the lit arc so it emerges & recedes like an eclipse
+    const arcTightness = 0.14 + 0.86 * vis;
+
+    const makeRimGrad = (alphaPeak, alphaMid, alphaOpposite) => {
+      const g = c.createLinearGradient(gStartX, gStartY, gEndX, gEndY);
+      g.addColorStop(0, `rgba(${palette.rimRgb}, ${alphaOpposite * arcTightness})`);
+      g.addColorStop(0.32, `rgba(${palette.rimRgb}, 0.02)`);
+      g.addColorStop(0.66, `rgba(${palette.rimRgb}, ${alphaMid * arcTightness})`);
+      g.addColorStop(1, `rgba(255, 255, 255, ${alphaPeak})`);
+      return g;
+    };
+
+    // 2. Feathered outer bloom around the Apple silhouette
+    c.save();
+    c.strokeStyle = makeRimGrad(0.58, 0.22, 0.14);
+    c.lineWidth = 42;
+    c.lineJoin = "round";
+    c.shadowColor = `rgba(${palette.rimRgb}, 0.85)`;
+    c.shadowBlur = isMini ? 8 : 34 * scale * 4;
+    c.stroke(APPLE_BODY_PATH);
+    c.stroke(APPLE_LEAF_PATH);
+    c.restore();
+
+    // 3. RGB Timewarp Chromatic Dispersion Fringe (warm amber lag + cool blue-violet lead)
+    const warpPx = (isMini ? 7 : 12) * (0.65 + 0.55 * (1 - vis));
+    const drawChromatic = (ox, oy, color) => {
+      c.save();
+      c.translate(ox, oy);
+      c.globalCompositeOperation = "lighter";
+      c.strokeStyle = color;
+      c.lineWidth = 18;
+      c.shadowColor = color;
+      c.shadowBlur = isMini ? 4 : 18;
+      c.stroke(APPLE_BODY_PATH);
+      c.stroke(APPLE_LEAF_PATH);
+      c.restore();
+    };
+    drawChromatic(lx * warpPx + 4, ly * warpPx + 3, palette.rgbWarm);
+    drawChromatic(-lx * warpPx - 3, -ly * warpPx - 2, palette.rgbCool);
+
+    // 4. Translucent Theme-Harmonized Smoked Glass Core + Soft Inward Rim Light Bleed
+    const renderClippedPart = (path) => {
+      c.save();
+      c.clip(path);
+      const coreGrad = c.createLinearGradient(0, 0, 0, 1000);
+      coreGrad.addColorStop(0, palette.coreFillTop);
+      coreGrad.addColorStop(1, palette.coreFillBottom);
+      c.fillStyle = coreGrad;
+      c.fillRect(-100, -100, 1020, 1200);
+
+      // Soft inner light gradient bleeding inward from the lit rim (gives 3D sculpted glass volume)
+      const innerGrad = c.createLinearGradient(gStartX, gStartY, gEndX, gEndY);
+      innerGrad.addColorStop(0, `rgba(${palette.rimRgb}, ${0.18 * arcTightness})`);
+      innerGrad.addColorStop(0.24, "rgba(0, 0, 0, 0)");
+      innerGrad.addColorStop(0.68, "rgba(0, 0, 0, 0)");
+      innerGrad.addColorStop(0.92, `rgba(${palette.rimRgb}, ${0.28 * arcTightness})`);
+      innerGrad.addColorStop(1, `rgba(255, 255, 255, ${0.48 * arcTightness})`);
+      c.fillStyle = innerGrad;
+      c.fillRect(-100, -100, 1020, 1200);
+
+      // Secondary luminous rim glow specifically hugging the iconic Apple bite curve
+      const biteGlow = c.createRadialGradient(690, 520, 10, 690, 520, 220);
+      const biteStrength = (0.3 + 0.24 * Math.sin(p * Math.PI * 1.4)) * vis;
+      biteGlow.addColorStop(0, `rgba(255, 255, 255, ${biteStrength})`);
+      biteGlow.addColorStop(0.5, `rgba(${palette.rimRgb}, ${biteStrength * 0.32})`);
+      biteGlow.addColorStop(1, "rgba(0, 0, 0, 0)");
+      c.fillStyle = biteGlow;
+      c.fillRect(-100, -100, 1020, 1200);
+      c.restore();
+    };
+    renderClippedPart(APPLE_BODY_PATH);
+    renderClippedPart(APPLE_LEAF_PATH);
+
+    // 5. Razor-crisp Specular Luminous Edge Stroke
+    c.save();
+    c.strokeStyle = makeRimGrad(0.98, 0.45, 0.28);
+    c.lineWidth = isMini ? 22 : 14;
+    c.lineJoin = "round";
+    c.shadowColor = palette.coreTint;
+    c.shadowBlur = isMini ? 4 : 14;
+    c.stroke(APPLE_BODY_PATH);
+    c.stroke(APPLE_LEAF_PATH);
+    c.restore();
+
+    // Subtle warm amber chromatic spark on emergence/fade (seen in Frame 1 of Backdrop video)
+    const edgeSpark = Math.sin(p * Math.PI) < 0.48 ? (1 - Math.sin(p * Math.PI) / 0.48) : 0;
+    if (edgeSpark > 0.02) {
+      c.save();
+      c.globalCompositeOperation = "lighter";
+      const spGrad = c.createRadialGradient(255, 955, 0, 255, 955, 165);
+      spGrad.addColorStop(0, palette.ember);
+      spGrad.addColorStop(0.45, palette.rgbWarm);
+      spGrad.addColorStop(1, "rgba(255, 120, 50, 0)");
+      c.globalAlpha = edgeSpark * 0.85;
+      c.fillStyle = spGrad;
+      c.beginPath();
+      c.arc(255, 955, 165, 0, Math.PI * 2);
+      c.fill();
+      c.restore();
+    }
+
+    c.restore(); // end SVG space
+    c.restore(); // end center translate
+  }
+
+  // ---- ACT 2 RENDERER: ORBITAL-LIT FINDER FACE WITH SPLIT-CHIN DIVIDER ----
+  function traceFinderUpperNose(c, R) {
+    c.beginPath();
+    c.moveTo(0.125 * R, -0.62 * R);
+    c.bezierCurveTo(-0.025 * R, -0.35 * R, -0.105 * R, -0.09 * R, -0.08 * R, 0.1 * R);
+    c.quadraticCurveTo(-0.075 * R, 0.16 * R, -0.015 * R, 0.165 * R);
+    c.lineTo(0.135 * R, 0.165 * R);
+    c.quadraticCurveTo(0.165 * R, 0.165 * R, 0.165 * R, 0.2 * R);
+    c.lineTo(0.165 * R, 0.415 * R);
+  }
+
+  // Lower chin continuation seen in Backdrop Frames 11–15 (runs cleanly through smile toward chin)
+  function traceFinderChinLine(c, R) {
+    c.beginPath();
+    c.moveTo(0.165 * R, 0.405 * R);
+    c.quadraticCurveTo(0.175 * R, 0.62 * R, 0.215 * R, 0.84 * R);
+  }
+
+  function traceFinderSmile(c, R) {
+    c.beginPath();
+    c.moveTo(-0.43 * R, 0.285 * R);
+    c.bezierCurveTo(-0.22 * R, 0.61 * R, 0.22 * R, 0.61 * R, 0.43 * R, 0.285 * R);
+  }
+
+  function drawFinderEye(c, ex, ey, R, lightSide, intensity, palette) {
+    // lightSide sweeps smoothly from +1 (right-edge lit, Frames 10-11) to -1 (left-edge lit, Frames 13-15)
+    const ew = 0.135 * R;
+    const eh = 0.195 * R;
+    const dir = lightSide >= 0 ? 1 : -1;
+    const edgeX = ex + dir * ew * 0.34;
+    const tailX = ex - dir * ew * 0.92;
+
+    c.save();
+    const grad = c.createLinearGradient(tailX, ey, edgeX + dir * 0.02 * R, ey);
+    grad.addColorStop(0, `rgba(${palette.rimRgb}, 0)`);
+    grad.addColorStop(0.44, `rgba(${palette.rimRgb}, ${0.09 * intensity})`);
+    grad.addColorStop(0.8, `rgba(${palette.rimRgb}, ${0.5 * intensity})`);
+    grad.addColorStop(1, `rgba(255, 255, 255, ${0.95 * intensity})`);
+
+    c.beginPath();
+    if (dir > 0) {
+      c.ellipse(ex - ew * 0.04, ey, ew * 0.46, eh * 0.5, 0, Math.PI * 0.5, Math.PI * 1.5);
+      c.lineTo(edgeX, ey - eh * 0.45);
+      c.quadraticCurveTo(edgeX + 0.018 * R, ey - eh * 0.45, edgeX + 0.018 * R, ey - eh * 0.34);
+      c.lineTo(edgeX + 0.018 * R, ey + eh * 0.34);
+      c.quadraticCurveTo(edgeX + 0.018 * R, ey + eh * 0.45, edgeX, ey + eh * 0.45);
+    } else {
+      c.ellipse(ex + ew * 0.04, ey, ew * 0.46, eh * 0.5, 0, -Math.PI * 0.5, Math.PI * 0.5);
+      c.lineTo(edgeX, ey + eh * 0.45);
+      c.quadraticCurveTo(edgeX - 0.018 * R, ey + eh * 0.45, edgeX - 0.018 * R, ey + eh * 0.34);
+      c.lineTo(edgeX - 0.018 * R, ey - eh * 0.34);
+      c.quadraticCurveTo(edgeX - 0.018 * R, ey - eh * 0.45, edgeX, ey - eh * 0.45);
+    }
+    c.closePath();
+    c.fillStyle = grad;
+    c.fill();
+
+    // Crisp luminous vertical specular rim on the lit side of the eye
+    c.beginPath();
+    c.moveTo(edgeX + dir * 0.01 * R, ey - eh * 0.42);
+    c.lineTo(edgeX + dir * 0.01 * R, ey + eh * 0.42);
+    c.lineCap = "round";
+    c.lineWidth = Math.max(1.1, 0.025 * R);
+    c.strokeStyle = `rgba(255, 255, 255, ${Math.min(1, 0.92 * intensity)})`;
+    c.shadowColor = `rgba(${palette.rimRgb}, 0.88)`;
+    c.shadowBlur = 0.13 * R;
+    c.stroke();
+    c.restore();
+  }
+
+  function drawEclipseFinder(c, cx, cy, R, p, vis, palette, isMini) {
+    if (vis <= 0.005) return;
+
+    // Light sweeps smoothly from right (+1) to left (-1) across Act 2 (Frames 10 → 16)
+    const lightSide = Math.cos(p * Math.PI);
+    const chinReveal = smoothstep(0.08, 0.34, p) * smoothstep(1.0, 0.8, p);
+    const intensity = vis * (0.94 + 0.06 * Math.sin(p * Math.PI * 2));
+
+    c.save();
+    c.translate(cx, cy);
+    c.globalAlpha = vis;
+
+    // 1. Subtle atmospheric aura
+    if (!isMini) {
+      const auraR = R * 1.48;
+      const auraGrad = c.createRadialGradient(
+        lightSide * 0.12 * R,
+        0.08 * R,
+        0.06 * R,
+        0,
+        0.08 * R,
+        auraR
+      );
+      auraGrad.addColorStop(0, palette.aura);
+      auraGrad.addColorStop(0.5, "rgba(255, 255, 255, 0.03)");
+      auraGrad.addColorStop(1, "rgba(0, 0, 0, 0)");
+      c.fillStyle = auraGrad;
+      c.beginPath();
+      c.arc(0, 0.08 * R, auraR, 0, Math.PI * 2);
+      c.fill();
+    }
+
+    // 2. RGB Timewarp Chromatic Dispersion Passes
+    const warp = (isMini ? 0.018 : 0.022) * R;
+    const drawFinderChromatic = (dx, dy, color) => {
+      c.save();
+      c.translate(dx, dy);
+      c.globalCompositeOperation = "lighter";
+      c.strokeStyle = color;
+      c.lineCap = "round";
+      c.lineJoin = "round";
+      c.shadowColor = color;
+      c.shadowBlur = 0.14 * R;
+
+      traceFinderUpperNose(c, R);
+      c.lineWidth = Math.max(1.0, 0.028 * R);
+      c.stroke();
+
+      traceFinderSmile(c, R);
+      c.lineWidth = Math.max(1.0, 0.024 * R);
+      c.stroke();
+
+      if (chinReveal > 0.04) {
+        c.globalAlpha = chinReveal * 0.6;
+        traceFinderChinLine(c, R);
+        c.lineWidth = Math.max(0.9, 0.02 * R);
+        c.stroke();
+      }
+      c.restore();
+    };
+    drawFinderChromatic(lightSide * warp + 0.01 * R, 0.008 * R, palette.rgbWarm);
+    drawFinderChromatic(-lightSide * warp - 0.01 * R, -0.006 * R, palette.rgbCool);
+
+    // 3. Sculpted Eyes (lit edge flips smoothly right -> left across Act 2)
+    drawFinderEye(c, -0.34 * R, -0.09 * R, R, lightSide, intensity, palette);
+    drawFinderEye(c, 0.34 * R, -0.09 * R, R, lightSide, intensity, palette);
+
+    // 4. Sculpted 3D Nose Bevel Volume
+    c.save();
+    c.beginPath();
+    c.moveTo(0.125 * R, -0.62 * R);
+    c.bezierCurveTo(-0.025 * R, -0.35 * R, -0.105 * R, -0.09 * R, -0.08 * R, 0.1 * R);
+    c.quadraticCurveTo(-0.075 * R, 0.16 * R, -0.015 * R, 0.165 * R);
+    c.lineTo(0.135 * R, 0.165 * R);
+    c.quadraticCurveTo(0.165 * R, 0.165 * R, 0.165 * R, 0.2 * R);
+    c.lineTo(0.165 * R, 0.415 * R);
+    c.lineTo(-0.16 * R, 0.415 * R);
+    c.bezierCurveTo(-0.24 * R, 0.12 * R, -0.19 * R, -0.28 * R, 0.125 * R, -0.62 * R);
+    c.closePath();
+    const bevelGrad = c.createLinearGradient(-0.22 * R, -0.04 * R, 0.18 * R, 0.1 * R);
+    bevelGrad.addColorStop(0, `rgba(${palette.rimRgb}, 0)`);
+    bevelGrad.addColorStop(0.58, `rgba(${palette.rimRgb}, ${0.12 * intensity})`);
+    bevelGrad.addColorStop(0.86, `rgba(${palette.rimRgb}, ${0.28 * intensity})`);
+    bevelGrad.addColorStop(1, `rgba(255, 255, 255, ${0.42 * intensity})`);
+    c.fillStyle = bevelGrad;
+    c.fill();
+    c.restore();
+
+    // 5. Crisp Luminous Nose Rim + Traveling Highlight
+    c.save();
+    const noseGrad = c.createLinearGradient(0, -0.62 * R, 0, 0.44 * R);
+    const peakStop = clamp01(0.28 + 0.46 * p);
+    noseGrad.addColorStop(0, `rgba(${palette.rimRgb}, 0.06)`);
+    noseGrad.addColorStop(Math.max(0.04, peakStop - 0.24), `rgba(${palette.rimRgb}, ${0.68 * intensity})`);
+    noseGrad.addColorStop(peakStop, palette.coreTint);
+    noseGrad.addColorStop(Math.min(0.96, peakStop + 0.24), `rgba(255, 255, 255, ${0.88 * intensity})`);
+    noseGrad.addColorStop(1, `rgba(${palette.rimRgb}, ${0.92 * intensity})`);
+
+    traceFinderUpperNose(c, R);
+    c.lineCap = "round";
+    c.lineJoin = "round";
+    c.lineWidth = Math.max(1.4, 0.042 * R);
+    c.strokeStyle = `rgba(${palette.rimRgb}, ${0.28 * intensity})`;
+    c.shadowColor = `rgba(${palette.rimRgb}, 0.85)`;
+    c.shadowBlur = 0.2 * R;
+    c.stroke();
+
+    traceFinderUpperNose(c, R);
+    c.lineWidth = Math.max(1.1, 0.023 * R);
+    c.strokeStyle = noseGrad;
+    c.shadowColor = palette.coreTint;
+    c.shadowBlur = 0.09 * R;
+    c.stroke();
+
+    // Lower split-chin continuation (Backdrop Frames 11–15)
+    if (chinReveal > 0.01) {
+      const chinGrad = c.createLinearGradient(0.165 * R, 0.4 * R, 0.215 * R, 0.84 * R);
+      chinGrad.addColorStop(0, `rgba(255, 255, 255, ${0.72 * chinReveal * intensity})`);
+      chinGrad.addColorStop(0.55, `rgba(${palette.rimRgb}, ${0.46 * chinReveal * intensity})`);
+      chinGrad.addColorStop(1, `rgba(${palette.rimRgb}, 0)`);
+
+      traceFinderChinLine(c, R);
+      c.lineCap = "round";
+      c.lineWidth = Math.max(1.0, 0.02 * R);
+      c.strokeStyle = chinGrad;
+      c.shadowColor = `rgba(${palette.rimRgb}, 0.76)`;
+      c.shadowBlur = 0.12 * R;
+      c.stroke();
+    }
+
+    // Signature warm amber ember at the bottom-right nose step (brightest on Frame 10 emergence)
+    const emberBoost = 0.65 + 0.55 * (1 - smoothstep(0.05, 0.55, p));
+    const emberR = 0.13 * R * emberBoost;
+    const emberGrad = c.createRadialGradient(0.165 * R, 0.405 * R, 0, 0.165 * R, 0.405 * R, emberR);
+    emberGrad.addColorStop(0, palette.ember);
+    emberGrad.addColorStop(0.45, palette.rgbWarm);
+    emberGrad.addColorStop(1, "rgba(255, 140, 60, 0)");
+    c.globalCompositeOperation = "lighter";
+    c.fillStyle = emberGrad;
+    c.beginPath();
+    c.arc(0.165 * R, 0.405 * R, emberR, 0, Math.PI * 2);
+    c.fill();
+    c.restore();
+
+    // 6. Sculpted Crescent Smile + Soft Downward Volumetric Glow Veil
+    c.save();
+    c.beginPath();
+    c.moveTo(-0.43 * R, 0.285 * R);
+    c.bezierCurveTo(-0.22 * R, 0.61 * R, 0.22 * R, 0.61 * R, 0.43 * R, 0.285 * R);
+    c.bezierCurveTo(0.22 * R, 0.73 * R, -0.22 * R, 0.73 * R, -0.43 * R, 0.285 * R);
+    c.closePath();
+    const smileVeil = c.createLinearGradient(0, 0.36 * R, 0, 0.72 * R);
+    smileVeil.addColorStop(0, `rgba(${palette.rimRgb}, ${0.26 * intensity})`);
+    smileVeil.addColorStop(0.5, `rgba(${palette.rimRgb}, ${0.1 * intensity})`);
+    smileVeil.addColorStop(1, `rgba(${palette.rimRgb}, 0)`);
+    c.fillStyle = smileVeil;
+    c.fill();
+
+    const smileStroke = c.createLinearGradient(-0.44 * R, 0.46 * R, 0.44 * R, 0.46 * R);
+    const smilePeak = clamp01(0.5 + 0.18 * lightSide);
+    smileStroke.addColorStop(0, `rgba(${palette.rimRgb}, 0)`);
+    smileStroke.addColorStop(0.2, `rgba(${palette.rimRgb}, ${0.58 * intensity})`);
+    smileStroke.addColorStop(smilePeak, palette.coreTint);
+    smileStroke.addColorStop(0.8, `rgba(${palette.rimRgb}, ${0.58 * intensity})`);
+    smileStroke.addColorStop(1, `rgba(${palette.rimRgb}, 0)`);
+
+    traceFinderSmile(c, R);
+    c.lineCap = "round";
+    c.lineWidth = Math.max(1.1, 0.024 * R);
+    c.strokeStyle = smileStroke;
+    c.shadowColor = `rgba(${palette.rimRgb}, 0.9)`;
+    c.shadowBlur = 0.16 * R;
+    c.stroke();
+    c.restore();
+
+    c.restore();
+  }
+
+  // Unified 13.2s Backdrop Timeline Renderer (Apple Logo ↔ Finder Face)
+  function drawBackdropSequence(c, cx, cy, R, timeSec, palette, isMini = false) {
+    const tCycle = ((timeSec % CYCLE_DURATION) + CYCLE_DURATION) % CYCLE_DURATION;
+
+    if (tCycle < 6.2) {
+      // Act 1: Bitten Apple Logo
+      const p = tCycle / 6.2;
+      const vis = smoothstep(0.0, 0.17, p) * smoothstep(1.0, 0.81, p);
+      drawEclipseApple(c, cx, cy, R, p, vis, palette, isMini);
+      return "Apple Logo";
+    }
+    if (tCycle >= 6.7 && tCycle < 12.7) {
+      // Act 2: Sculpted Finder Face
+      const p = (tCycle - 6.7) / 6.0;
+      const vis = smoothstep(0.0, 0.16, p) * smoothstep(1.0, 0.82, p);
+      drawEclipseFinder(c, cx, cy, R, p, vis, palette, isMini);
+      return "Finder";
+    }
+    return tCycle < 6.7 ? "Apple Logo" : "Finder";
+  }
+
+  function frame(now) {
+    const dt = Math.min(0.05, Math.max(0, (now - lastTs) / 1000));
+    lastTs = now;
+
+    if (!document.hidden) {
+      if (!motionPaused) {
+        simTime += dt;
+      }
+
+      // Smooth damped pointer parallax
+      mouseX += (targetMouseX - mouseX) * 0.06;
+      mouseY += (targetMouseY - mouseY) * 0.06;
+
+      const palette = getMacThemeMeta(currentTheme);
+      let activePhase = "Apple Logo";
+
+      // 1. Render Borderless Sidebar Dynamic Logo (directly above Settings)
+      if (sidebarCtx && sidebarCanvas) {
+        sidebarCtx.save();
+        sidebarCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        sidebarCtx.clearRect(0, 0, sbW, sbH);
+        const sbR = Math.min(sbW, sbH) * 0.38;
+        drawBackdropSequence(
+          sidebarCtx,
+          sbW * 0.5 + mouseX * 3.5,
+          sbH * 0.5 + mouseY * 2.5,
+          sbR,
+          simTime,
+          palette,
+          false
+        );
+        sidebarCtx.restore();
+      }
+
+      // 2. Render Synchronized Miniature Logo inside the Floating Liquid Glass Dock
+      if (miniCtx && miniCanvas) {
+        miniCtx.clearRect(0, 0, miniCanvas.width, miniCanvas.height);
+        drawBackdropSequence(
+          miniCtx,
+          miniCanvas.width * 0.5,
+          miniCanvas.height * 0.51,
+          miniCanvas.height * 0.36,
+          simTime,
+          palette,
+          true
+        );
+      }
+
+      // 3. Render Full-Screen Center-Stage Canvas during Backdrop Showcase Mode
+      if (showcaseActive && showcaseCtx && showcaseCanvas) {
+        showcaseCtx.save();
+        showcaseCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        showcaseCtx.clearRect(0, 0, width, height);
+        const bigR = Math.min(width, height) * 0.245;
+        drawBackdropSequence(
+          showcaseCtx,
+          width * 0.5 + mouseX * 14,
+          height * 0.46 + mouseY * 10,
+          bigR,
+          simTime,
+          palette,
+          false
+        );
+        showcaseCtx.restore();
+      }
+    }
+
+    requestAnimationFrame(frame);
+  }
+
+  requestAnimationFrame(frame);
+}
+
 async function initPlatformChrome() {
-  if (!invoke) return;
+  // Fast browser/macOS detection so macOS glass renders without flicker
+  const uaMac = /Mac/i.test(navigator.platform || navigator.userAgent || "");
+
+  if (!invoke) {
+    if (uaMac) initMacExperience();
+    return;
+  }
+
   try {
     const info = await invoke("get_platform_info");
+    if (info?.os === "macos") {
+      initMacExperience();
+      return;
+    }
     if (!info || !info.custom_titlebar) return;
 
     document.body.classList.add("platform-linux");
@@ -979,7 +1812,7 @@ async function initPlatformChrome() {
       });
     });
   } catch {
-    // Non-Tauri browser preview
+    if (uaMac) initMacExperience();
   }
 }
 
