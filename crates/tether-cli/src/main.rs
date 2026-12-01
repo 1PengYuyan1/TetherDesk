@@ -439,13 +439,17 @@ async fn cmd_join(args: JoinArgs) -> Result<()> {
         bins.version.as_deref().unwrap_or("unknown")
     );
 
-    let dhcp = args.ip.is_none();
+    let assigned_ip = match args.ip {
+        Some(ip) => ip,
+        None => tether_core::config::deterministic_member_ip(&payload.subnet, &cfg.hostname)?
+            .to_string(),
+    };
     cfg.network = Some(NetworkConfig {
         network_name: payload.network_name.clone(),
         network_secret: payload.network_secret.clone(),
         subnet: payload.subnet.clone(),
-        dhcp,
-        fixed_ip: args.ip.clone(),
+        dhcp: false,
+        fixed_ip: Some(assigned_ip.clone()),
         peers: payload.peers.clone(),
         display_name: payload.display_name.clone(),
         created_at: Utc::now(),
@@ -458,7 +462,7 @@ async fn cmd_join(args: JoinArgs) -> Result<()> {
         "  Daemon:      Started isolated EasyTier (PID {}, RPC {}, IP: {})",
         pid,
         cfg.rpc_portal(),
-        args.ip.as_deref().unwrap_or("DHCP auto")
+        assigned_ip
     );
 
     // RustDesk automation boundary: ONLY enable direct-server='Y', NEVER modify passwords

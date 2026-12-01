@@ -304,6 +304,11 @@ pub async fn start_mesh_daemon(cfg: &TetherConfig, no_tun: bool) -> Result<u32> 
     if no_tun {
         cmd.arg("--no-tun");
     }
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        cmd.process_group(0);
+    }
     cmd.stdin(Stdio::null())
         .stdout(Stdio::from(log_file))
         .stderr(Stdio::from(err_file));

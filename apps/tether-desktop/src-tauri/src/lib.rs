@@ -452,13 +452,18 @@ async fn join_mesh(req: JoinMeshReq) -> Result<JoinMeshRes, String> {
         .await
         .map_err(|e| e.to_string())?;
 
-    let fixed_ip = req.fixed_ip.filter(|s| !s.trim().is_empty());
+    let fixed_ip = match req.fixed_ip.filter(|s| !s.trim().is_empty()) {
+        Some(ip) => ip,
+        None => tether_core::config::deterministic_member_ip(&payload.subnet, &cfg.hostname)
+            .map_err(|e| e.to_string())?
+            .to_string(),
+    };
     cfg.network = Some(NetworkConfig {
         network_name: payload.network_name.clone(),
         network_secret: payload.network_secret.clone(),
         subnet: payload.subnet.clone(),
-        dhcp: fixed_ip.is_none(),
-        fixed_ip,
+        dhcp: false,
+        fixed_ip: Some(fixed_ip),
         peers: payload.peers.clone(),
         display_name: payload.display_name.clone(),
         created_at: Utc::now(),

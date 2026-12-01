@@ -362,6 +362,24 @@ pub fn first_host_ip(subnet: &str) -> Result<Ipv4Addr> {
     Ok(host)
 }
 
+/// Deterministically assigns a non-seed host IP (`.2 .. .250`) inside `subnet` based on hostname,
+/// preventing EasyTier DHCP from ever falling back to `10.126.126.1/24` if the seed node restarts.
+pub fn deterministic_member_ip(subnet: &str, hostname: &str) -> Result<Ipv4Addr> {
+    let net: Ipv4Net = subnet
+        .parse()
+        .map_err(|e| TetherError::Config(format!("invalid subnet `{subnet}`: {e}")))?;
+    let octets = net.network().octets();
+    let hash = blake3::hash(hostname.as_bytes());
+    let last = 2u8 + (hash.as_bytes()[0] % 248);
+    let host = Ipv4Addr::new(octets[0], octets[1], octets[2], last);
+    if !net.contains(&host) {
+        return Err(TetherError::Config(format!(
+            "subnet `{subnet}` cannot allocate member IP `{host}`"
+        )));
+    }
+    Ok(host)
+}
+
 pub fn generate_network_credentials(custom_name: Option<&str>) -> (String, String) {
     let mut rng = rand::thread_rng();
     let suffix: [u8; 6] = rng.gen();

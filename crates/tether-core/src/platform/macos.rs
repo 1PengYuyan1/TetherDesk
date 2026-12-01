@@ -81,15 +81,40 @@ impl PlatformAdapter for MacOsPlatform {
     }
 
     fn launch_rustdesk_connect(&self, target: &str) -> Result<()> {
+        // On macOS, `open -a RustDesk --args --connect` silently ignores `--args` when RustDesk
+        // is already running. Calling the bundle executable directly with `--connect <target>`
+        // reliably opens a new remote connection window whether RustDesk is running or not.
+        if let Some(app_bundle) = self.rustdesk_binary_path() {
+            let inner_bin = app_bundle.join("Contents/MacOS/RustDesk");
+            if inner_bin.exists() {
+                let mut cmd = Command::new(&inner_bin);
+                cmd.args(["--connect", target])
+                    .stdin(std::process::Stdio::null())
+                    .stdout(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::null());
+                #[cfg(unix)]
+                {
+                    use std::os::unix::process::CommandExt;
+                    cmd.process_group(0);
+                }
+                cmd.spawn().map_err(|e| {
+                    TetherError::RustDesk(format!(
+                        "failed to launch `{}` --connect {target}: {e}",
+                        inner_bin.display()
+                    ))
+                })?;
+                return Ok(());
+            }
+        }
+
+        let uri = format!("rustdesk://{target}");
         let status = Command::new("open")
-            .args(["-a", "RustDesk", "--args", "--connect", target])
+            .arg(&uri)
             .status()
-            .map_err(|e| {
-                TetherError::RustDesk(format!("failed to invoke `open -a RustDesk`: {e}"))
-            })?;
+            .map_err(|e| TetherError::RustDesk(format!("failed to invoke `open {uri}`: {e}")))?;
         if !status.success() {
             return Err(TetherError::RustDesk(format!(
-                "`open -a RustDesk --args --connect {target}` exited with {status}"
+                "`open {uri}` exited with {status}"
             )));
         }
         Ok(())
