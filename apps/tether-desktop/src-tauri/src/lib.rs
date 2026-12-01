@@ -834,6 +834,367 @@ async fn refresh_peers(apply: bool) -> Result<PeerSelection, String> {
     Ok(sel)
 }
 
+const GITHUB_REPO: &str = "1PengYuyan1/TetherDesk";
+const GITHUB_RELEASES_URL: &str = "https://github.com/1PengYuyan1/TetherDesk/releases";
+const GITHUB_LATEST_API: &str =
+    "https://api.github.com/repos/1PengYuyan1/TetherDesk/releases/latest";
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct AppSettings {
+    language: String,
+    auto_update: bool,
+    autostart: bool,
+    version: String,
+    releases_url: String,
+}
+
+impl Default for AppSettings {
+    fn default() -> Self {
+        Self {
+            language: "zh".to_string(),
+            auto_update: true,
+            autostart: false,
+            version: env!("CARGO_PKG_VERSION").to_string(),
+            releases_url: GITHUB_RELEASES_URL.to_string(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct UpdateSettingsReq {
+    language: Option<String>,
+    auto_update: Option<bool>,
+    autostart: Option<bool>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct UpdateCheckResult {
+    current_version: String,
+    latest_version: String,
+    has_update: bool,
+    release_url: String,
+    download_url: Option<String>,
+    asset_name: Option<String>,
+    notes: Option<String>,
+}
+
+fn settings_file_path() -> Result<PathBuf, String> {
+    let dir = TetherConfig::default_data_dir().map_err(|e| e.to_string())?;
+    Ok(dir.join("app_settings.json"))
+}
+
+fn autostart_file_path() -> Option<PathBuf> {
+    let home = dirs::home_dir()?;
+    if cfg!(target_os = "macos") {
+        Some(home.join("Library/LaunchAgents/io.tetherdesk.app.plist"))
+    } else if cfg!(target_os = "linux") {
+        Some(home.join(".config/autostart/tetherdesk.desktop"))
+    } else {
+        None
+    }
+}
+
+fn is_autostart_enabled() -> bool {
+    autostart_file_path().map(|p| p.exists()).unwrap_or(false)
+}
+
+fn set_os_autostart(enabled: bool) -> Result<(), String> {
+    let Some(path) = autostart_file_path() else {
+        return Ok(());
+    };
+    if !enabled {
+        if path.exists() {
+            std::fs::remove_file(&path).map_err(|e| format!("failed to disable autostart: {e}"))?;
+        }
+        return Ok(());
+    }
+
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+
+    if cfg!(target_os = "macos") {
+        let app_path = if PathBuf::from("/Applications/TetherDesk.app").exists() {
+            "/Applications/TetherDesk.app/Contents/MacOS/tether-desktop".to_string()
+        } else {
+            std::env::current_exe()
+                .map(|p| p.to_string_lossy().to_string())
+                .unwrap_or_else(|_| {
+                    "/Applications/TetherDesk.app/Contents/MacOS/tether-desktop".into()
+                })
+        };
+        let plist = format!(
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>io.tetherdesk.app</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>{app_path}</string>
+  </array>
+  <key>RunAtLoad</key>
+  <true/>
+</dict>
+</plist>
+"#
+        );
+        std::fs::write(&path, plist)
+            .map_err(|e| format!("failed to enable macOS autostart: {e}"))?;
+    } else if cfg!(target_os = "linux") {
+        let exe = std::env::current_exe()
+            .map(|p| p.to_string_lossy().to_string())
+            .unwrap_or_else(|_| "tether-desktop".into());
+        let desktop = format!(
+            "[Desktop Entry]\nType=Application\nName=TetherDesk\nExec={exe}\nX-GNOME-Autostart-enabled=true\n"
+        );
+        std::fs::write(&path, desktop)
+            .map_err(|e| format!("failed to enable Linux autostart: {e}"))?;
+    }
+    Ok(())
+}
+
+fn load_app_settings() -> AppSettings {
+    let mut settings = settings_file_path()
+        .ok()
+        .and_then(|p| std::fs::read_to_string(p).ok())
+        .and_then(|s| serde_json::from_str::<AppSettings>(&s).ok())
+        .unwrap_or_default();
+    settings.version = env!("CARGO_PKG_VERSION").to_string();
+    settings.releases_url = GITHUB_RELEASES_URL.to_string();
+    settings.autostart = is_autostart_enabled();
+    if settings.language != "en" && settings.language != "zh" {
+        settings.language = "zh".to_string();
+    }
+    settings
+}
+
+fn save_app_settings(settings: &AppSettings) -> Result<(), String> {
+    let path = settings_file_path()?;
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    let body = serde_json::to_string_pretty(settings).map_err(|e| e.to_string())?;
+    std::fs::write(&path, body).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn get_settings() -> AppSettings {
+    load_app_settings()
+}
+
+#[tauri::command]
+fn update_settings(req: UpdateSettingsReq) -> Result<AppSettings, String> {
+    let mut cur = load_app_settings();
+    if let Some(lang) = req.language {
+        if lang == "zh" || lang == "en" {
+            cur.language = lang;
+        }
+    }
+    if let Some(auto_u) = req.auto_update {
+        cur.auto_update = auto_u;
+    }
+    if let Some(auto_s) = req.autostart {
+        set_os_autostart(auto_s)?;
+        cur.autostart = is_autostart_enabled();
+    }
+    save_app_settings(&cur)?;
+    Ok(cur)
+}
+
+fn parse_semver_tuple(v: &str) -> (u64, u64, u64) {
+    let clean = v.trim().trim_start_matches('v');
+    let mut parts = clean.split('.').map(|s| {
+        s.chars()
+            .take_while(|c| c.is_ascii_digit())
+            .collect::<String>()
+            .parse::<u64>()
+            .unwrap_or(0)
+    });
+    (
+        parts.next().unwrap_or(0),
+        parts.next().unwrap_or(0),
+        parts.next().unwrap_or(0),
+    )
+}
+
+#[tauri::command]
+async fn check_for_updates() -> Result<UpdateCheckResult, String> {
+    let current = env!("CARGO_PKG_VERSION").to_string();
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(10))
+        .user_agent("TetherDesk-Updater/0.2")
+        .build()
+        .map_err(|e| e.to_string())?;
+
+    let resp = client
+        .get(GITHUB_LATEST_API)
+        .send()
+        .await
+        .map_err(|e| format!("Network error checking GitHub Releases: {e}"))?;
+
+    if resp.status().as_u16() == 404 {
+        return Ok(UpdateCheckResult {
+            current_version: current.clone(),
+            latest_version: current,
+            has_update: false,
+            release_url: GITHUB_RELEASES_URL.to_string(),
+            download_url: None,
+            asset_name: None,
+            notes: Some("No published GitHub Release yet (build may still be in progress).".into()),
+        });
+    }
+
+    let json: serde_json::Value = resp
+        .error_for_status()
+        .map_err(|e| format!("GitHub Releases API error: {e}"))?
+        .json()
+        .await
+        .map_err(|e| e.to_string())?;
+
+    let tag = json
+        .get("tag_name")
+        .and_then(|v| v.as_str())
+        .unwrap_or(&current)
+        .to_string();
+    let release_url = json
+        .get("html_url")
+        .and_then(|v| v.as_str())
+        .unwrap_or(GITHUB_RELEASES_URL)
+        .to_string();
+    let notes = json
+        .get("body")
+        .and_then(|v| v.as_str())
+        .map(|s| s.chars().take(400).collect::<String>());
+
+    let preferred_ext = if cfg!(target_os = "macos") {
+        ".dmg"
+    } else if cfg!(target_os = "windows") {
+        ".msi"
+    } else {
+        ".AppImage"
+    };
+    let arch_hint = if std::env::consts::ARCH == "aarch64" {
+        "aarch64"
+    } else {
+        "x64"
+    };
+
+    let assets = json
+        .get("assets")
+        .and_then(|v| v.as_array())
+        .cloned()
+        .unwrap_or_default();
+
+    let picked = assets
+        .iter()
+        .find(|a| {
+            let n = a.get("name").and_then(|v| v.as_str()).unwrap_or("");
+            n.ends_with(preferred_ext) && n.contains(arch_hint)
+        })
+        .or_else(|| {
+            assets.iter().find(|a| {
+                let n = a.get("name").and_then(|v| v.as_str()).unwrap_or("");
+                n.ends_with(preferred_ext)
+            })
+        });
+
+    let download_url = picked
+        .and_then(|a| a.get("browser_download_url"))
+        .and_then(|v| v.as_str())
+        .map(String::from);
+    let asset_name = picked
+        .and_then(|a| a.get("name"))
+        .and_then(|v| v.as_str())
+        .map(String::from);
+
+    let has_update = parse_semver_tuple(&tag) > parse_semver_tuple(&current);
+
+    Ok(UpdateCheckResult {
+        current_version: current,
+        latest_version: tag.trim_start_matches('v').to_string(),
+        has_update,
+        release_url,
+        download_url,
+        asset_name,
+        notes,
+    })
+}
+
+#[tauri::command]
+async fn perform_update(
+    download_url: Option<String>,
+    release_url: String,
+) -> Result<String, String> {
+    if let Some(url) = download_url {
+        if !url.starts_with(&format!("https://github.com/{GITHUB_REPO}/")) {
+            return Err("Refusing non-official update URL".into());
+        }
+        if cfg!(target_os = "macos") && url.ends_with(".dmg") {
+            let dl_dir = dirs::download_dir()
+                .or_else(dirs::home_dir)
+                .ok_or_else(|| "Cannot determine Downloads folder".to_string())?;
+            let fname = url.rsplit('/').next().unwrap_or("TetherDesk-update.dmg");
+            let target_path = dl_dir.join(fname);
+
+            let client = reqwest::Client::builder()
+                .timeout(Duration::from_secs(180))
+                .user_agent("TetherDesk-Updater/0.2")
+                .build()
+                .map_err(|e| e.to_string())?;
+            let bytes = client
+                .get(&url)
+                .send()
+                .await
+                .map_err(|e| e.to_string())?
+                .error_for_status()
+                .map_err(|e| e.to_string())?
+                .bytes()
+                .await
+                .map_err(|e| e.to_string())?;
+
+            std::fs::write(&target_path, &bytes).map_err(|e| e.to_string())?;
+            let _ = StdCommand::new("open").arg(&target_path).spawn();
+            return Ok(format!("Downloaded and opened {}", target_path.display()));
+        }
+        open_external_url(url)?;
+        return Ok("Opened official installer download in browser".into());
+    }
+
+    open_external_url(release_url)?;
+    Ok("Opened GitHub Releases page".into())
+}
+
+#[tauri::command]
+fn open_external_url(url: String) -> Result<(), String> {
+    if !url.starts_with("https://github.com/1PengYuyan1/TetherDesk") {
+        return Err("Only official TetherDesk GitHub URLs are permitted".into());
+    }
+    #[cfg(target_os = "macos")]
+    {
+        StdCommand::new("open")
+            .arg(&url)
+            .spawn()
+            .map_err(|e| e.to_string())?;
+    }
+    #[cfg(target_os = "linux")]
+    {
+        StdCommand::new("xdg-open")
+            .arg(&url)
+            .spawn()
+            .map_err(|e| e.to_string())?;
+    }
+    #[cfg(target_os = "windows")]
+    {
+        StdCommand::new("cmd")
+            .args(["/C", "start", "", &url])
+            .spawn()
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
 fn show_main_window(app: &AppHandle) {
     if let Some(win) = app.get_webview_window("main") {
         let _ = win.show();
@@ -925,6 +1286,11 @@ pub fn run() {
             run_doctor,
             apply_doctor_fix,
             refresh_peers,
+            get_settings,
+            update_settings,
+            check_for_updates,
+            perform_update,
+            open_external_url,
         ])
         .build(tauri::generate_context!())
         .expect("error while building TetherDesk Tauri application");

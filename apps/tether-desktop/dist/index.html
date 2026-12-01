@@ -11,144 +11,166 @@
     <aside class="sidebar">
       <div class="brand">
         <div class="brand-mark">
-          <span class="dot cyan"></span>
-          <span class="bridge"></span>
-          <span class="dot mint"></span>
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+            <circle cx="7" cy="14" r="3.2" />
+            <circle cx="17" cy="10" r="3.2" />
+            <line x1="9.9" y1="12.8" x2="14.1" y2="11.2" />
+          </svg>
         </div>
         <div>
           <h1>TetherDesk</h1>
-          <p class="subtitle">免服务器直连工具</p>
+          <p class="subtitle" data-i18n="brand.sub">P2P 直连</p>
         </div>
       </div>
 
       <nav class="nav">
         <button class="nav-btn active" data-view="mesh">
-          <span class="nav-icon">💻</span>
-          <span>我的设备</span>
+          <svg class="nav-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="3" y="4" width="18" height="12" rx="2" />
+            <path d="M8 20h8M12 16v4" />
+          </svg>
+          <span data-i18n="nav.mesh">我的设备</span>
         </button>
+
         <button class="nav-btn" data-view="assist">
-          <span class="nav-icon">🤝</span>
-          <span>临时帮人</span>
-          <span id="assist-badge" class="pill hidden">协助中</span>
+          <svg class="nav-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 2L4 7v6c0 5 3.5 8.5 8 9 4.5-.5 8-4 8-9V7l-8-5z" />
+            <path d="M9 12l2 2 4-4" />
+          </svg>
+          <span data-i18n="nav.assist">临时协助</span>
+          <span id="assist-badge" class="pill hidden" data-i18n="nav.assistActive">进行中</span>
         </button>
+
         <button class="nav-btn" data-view="doctor">
-          <span class="nav-icon">🩺</span>
-          <span>网络体检</span>
+          <svg class="nav-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M22 12h-4l-3 9L9 3l-3 9H2" />
+          </svg>
+          <span data-i18n="nav.doctor">网络体检</span>
         </button>
-        <button class="nav-btn subtle" data-view="peers">
-          <span class="nav-icon">🌐</span>
-          <span>连接节点</span>
+
+        <button class="nav-btn" data-view="peers">
+          <svg class="nav-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="9" />
+            <path d="M3.6 9h16.8M3.6 15h16.8M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18" />
+          </svg>
+          <span data-i18n="nav.peers">连接节点</span>
+        </button>
+
+        <button class="nav-btn bottom-nav" data-view="settings">
+          <svg class="nav-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="3" />
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.01a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+          </svg>
+          <span data-i18n="nav.settings">设置</span>
+          <span id="update-dot" class="update-dot hidden"></span>
         </button>
       </nav>
 
       <div class="sidebar-footer">
-        <div class="isolation-card">
-          <div class="iso-header">
+        <div class="status-pill-card">
+          <div class="status-row">
             <span class="status-dot" id="mesh-status-dot"></span>
-            <strong id="sidebar-status-text">未启动</strong>
+            <span id="sidebar-status-text" data-i18n="status.offline">未连接</span>
           </div>
-          <div class="iso-safe">独立运行 · 不影响现有代理与网络</div>
+          <button class="ver-link" id="btn-sidebar-releases">
+            <span id="sidebar-version">v0.1.0</span>
+            <span>↗</span>
+          </button>
         </div>
       </div>
     </aside>
 
     <main class="content">
-      <!-- VIEW 1: MY DEVICES (MESH) -->
+      <!-- VIEW 1: MY DEVICES -->
       <section id="view-mesh" class="view active">
         <header class="view-header">
           <div>
-            <h2>我的设备</h2>
-            <p class="muted">把自己的几台电脑长期绑在一起，以后随时一键打开远程桌面或终端。</p>
+            <h2 data-i18n="mesh.title">我的设备</h2>
+            <p class="muted" data-i18n="mesh.sub">多台个人设备直连互通</p>
           </div>
           <div class="actions">
-            <button class="btn primary hidden" id="btn-invite-more">+ 邀请新电脑加入</button>
-            <button class="btn secondary hidden" id="btn-refresh-mesh">刷新</button>
-            <button class="btn danger hidden" id="btn-stop-mesh">断开连接</button>
+            <button class="btn primary hidden" id="btn-invite-more" data-i18n="mesh.inviteBtn">+ 邀请设备</button>
+            <button class="btn secondary hidden" id="btn-refresh-mesh" data-i18n="common.refresh">刷新</button>
+            <button class="btn danger hidden" id="btn-stop-mesh" data-i18n="common.disconnect">断开</button>
           </div>
         </header>
 
-        <!-- Shown when NOT connected yet: dead-simple 2-card onboarding -->
+        <!-- Clean minimal 2-card onboarding (ultra-short copy) -->
         <div id="mesh-onboarding" class="two-col">
           <div class="card action-card">
-            <div class="step-tag">场景 A · 第一次使用</div>
-            <h3>创建我的专属网络</h3>
-            <p class="muted">
-              点一下按钮即可完成准备，然后把生成的<strong>邀请码</strong>发给你的另一台电脑，两台电脑就能直接高速互连。
-            </p>
-            <button class="btn primary large-btn" id="btn-init-mesh">一键创建我的网络</button>
+            <div class="card-kicker">01</div>
+            <h3 data-i18n="mesh.createTitle">创建网络</h3>
+            <p class="muted" data-i18n="mesh.createDesc">生成邀请码，供其他设备加入</p>
+            <div class="spacer"></div>
+            <button class="btn primary large-btn" id="btn-init-mesh" data-i18n="mesh.createBtn">创建网络</button>
             <details class="advanced">
-              <summary>高级选项（一般不用改）</summary>
+              <summary data-i18n="common.advanced">高级选项</summary>
               <div class="advanced-body">
                 <label>
-                  给网络起个名字（可选）
-                  <input id="init-name" type="text" placeholder="留空自动生成" />
+                  <span data-i18n="mesh.optName">网络名称（可选）</span>
+                  <input id="init-name" type="text" data-i18n-placeholder="common.auto" placeholder="自动" />
                 </label>
                 <label>
-                  手动指定本机虚拟 IP（可选）
-                  <input id="init-ip" type="text" placeholder="留空自动分配" />
+                  <span data-i18n="mesh.optIp">固定 IP（可选）</span>
+                  <input id="init-ip" type="text" data-i18n-placeholder="common.auto" placeholder="自动" />
                 </label>
                 <label class="checkbox">
-                  <input type="checkbox" id="init-pin" /> 额外加 6 位数字密码保护邀请码
+                  <input type="checkbox" id="init-pin" />
+                  <span data-i18n="mesh.optPin">6 位 PIN 加密</span>
                 </label>
                 <label class="checkbox">
-                  <input type="checkbox" id="init-notun" checked /> 免管理员权限 & 零代理冲突模式（推荐）
+                  <input type="checkbox" id="init-notun" checked />
+                  <span data-i18n="mesh.optNoTun">零代理冲突模式（推荐）</span>
                 </label>
               </div>
             </details>
           </div>
 
           <div class="card action-card">
-            <div class="step-tag">场景 B · 已有另一台电脑创建了网络</div>
-            <h3>加入已有网络</h3>
-            <p class="muted">
-              把另一台电脑生成的<strong>邀请码</strong>粘贴到下面，点一下就能自动连入。
-            </p>
-            <textarea id="join-token" rows="3" placeholder="在这里粘贴另一台电脑复制的邀请码…"></textarea>
+            <div class="card-kicker">02</div>
+            <h3 data-i18n="mesh.joinTitle">加入网络</h3>
+            <p class="muted" data-i18n="mesh.joinDesc">粘贴另一台设备的邀请码</p>
+            <textarea id="join-token" rows="3" data-i18n-placeholder="mesh.joinPlaceholder" placeholder="粘贴邀请码…"></textarea>
             <div id="join-pin-wrap" class="hidden">
-              <label>
-                该邀请码需要 6 位数字密码
-                <input id="join-pin" type="password" placeholder="输入另一台电脑显示的 6 位密码" />
-              </label>
+              <input id="join-pin" type="password" data-i18n-placeholder="common.pinPlaceholder" placeholder="输入 6 位 PIN" />
             </div>
             <div id="join-ssh-confirm" class="confirm-banner hidden"></div>
-            <button class="btn primary large-btn" id="btn-join-mesh">一键加入网络</button>
+            <button class="btn primary large-btn" id="btn-join-mesh" data-i18n="mesh.joinBtn">加入网络</button>
             <details class="advanced">
-              <summary>高级选项（一般不用改）</summary>
+              <summary data-i18n="common.advanced">高级选项</summary>
               <div class="advanced-body">
                 <label>
-                  手动指定本机虚拟 IP（可选）
-                  <input id="join-ip" type="text" placeholder="留空自动分配" />
+                  <span data-i18n="mesh.optIp">固定 IP（可选）</span>
+                  <input id="join-ip" type="text" data-i18n-placeholder="common.auto" placeholder="自动" />
                 </label>
                 <label class="checkbox">
-                  <input type="checkbox" id="join-notun" checked /> 免管理员权限 & 零代理冲突模式（推荐）
+                  <input type="checkbox" id="join-notun" checked />
+                  <span data-i18n="mesh.optNoTun">零代理冲突模式（推荐）</span>
                 </label>
               </div>
             </details>
           </div>
         </div>
 
-        <!-- Invite Code Banner (shown right after creating or clicking "+ 邀请新电脑加入") -->
+        <!-- Invite Code Banner -->
         <div id="invite-banner" class="card highlight hidden">
           <div class="card-header">
-            <div>
-              <h3>邀请码已就绪 — 去另一台电脑粘贴即可</h3>
-              <p class="muted small">在另一台电脑打开 TetherDesk →「我的设备」→「加入已有网络」粘贴下方邀请码，或在终端运行加入命令。</p>
-            </div>
-            <button class="btn secondary small-btn" id="btn-close-invite">收起</button>
+            <h3 data-i18n="mesh.inviteReady">邀请码已生成</h3>
+            <button class="btn ghost small-btn" id="btn-close-invite" data-i18n="common.close">关闭</button>
           </div>
           <div id="invite-pin-line" class="pin-banner hidden"></div>
           <pre id="invite-code-text" class="code-block"></pre>
           <div class="actions">
-            <button class="btn primary" id="btn-copy-invite-token">复制邀请码</button>
-            <button class="btn secondary" id="btn-copy-invite-cmd">复制终端一键命令</button>
+            <button class="btn primary" id="btn-copy-invite-token" data-i18n="mesh.copyToken">复制邀请码</button>
+            <button class="btn secondary" id="btn-copy-invite-cmd" data-i18n="mesh.copyCmd">复制终端命令</button>
           </div>
         </div>
 
-        <!-- Connected Devices List (clean cards instead of dense ops table) -->
+        <!-- Connected Devices -->
         <div id="mesh-connected-area" class="hidden">
           <div class="status-strip">
-            <span class="badge pass">🟢 已连接</span>
-            <span id="connected-net-info" class="muted"></span>
+            <span class="badge pass" data-i18n="status.connected">已连接</span>
+            <span id="connected-net-info" class="muted small"></span>
           </div>
           <div id="devices-cards" class="device-grid"></div>
         </div>
@@ -158,54 +180,47 @@
       <section id="view-assist" class="view">
         <header class="view-header">
           <div>
-            <h2>临时帮人远程修电脑</h2>
-            <p class="muted">一次性连接，不用加入你的长期设备列表；结束后自动彻底断开，不留任何后台。</p>
+            <h2 data-i18n="assist.title">临时协助</h2>
+            <p class="muted" data-i18n="assist.sub">一次性直连，结束自动断开</p>
           </div>
           <div class="actions">
-            <button class="btn danger hidden" id="btn-stop-assist">结束本次协助</button>
+            <button class="btn danger hidden" id="btn-stop-assist" data-i18n="assist.endBtn">结束协助</button>
           </div>
         </header>
 
-        <!-- Active Assist Session Guided Flow -->
         <div id="assist-active-panel" class="card highlight hidden"></div>
 
-        <!-- Simple 2-role choice when no assist session is active -->
         <div id="assist-setup-cards" class="two-col">
           <div class="card action-card">
-            <div class="step-tag">我要控制对方电脑</div>
-            <h3>发起临时协助</h3>
-            <p class="muted">
-              点一下按钮生成一次性<strong>协助口令</strong>发给对方，对方连上后你就能直接打开远程桌面帮他操作。
-            </p>
-            <button class="btn primary large-btn" id="btn-assist-host">生成协助口令</button>
+            <div class="card-kicker" data-i18n="assist.helperTag">主控端</div>
+            <h3 data-i18n="assist.hostTitle">协助他人</h3>
+            <p class="muted" data-i18n="assist.hostDesc">生成一次性协助口令</p>
+            <div class="spacer"></div>
+            <button class="btn primary large-btn" id="btn-assist-host" data-i18n="assist.hostBtn">生成口令</button>
             <details class="advanced">
-              <summary>高级选项（一般不用改）</summary>
+              <summary data-i18n="common.advanced">高级选项</summary>
               <div class="advanced-body">
                 <label>
-                  本地转发端口（自动避开冲突）
+                  <span data-i18n="assist.optPort">映射端口</span>
                   <input id="assist-port" type="number" value="21128" />
                 </label>
                 <label class="checkbox">
-                  <input type="checkbox" id="assist-pin" /> 额外加 6 位数字密码保护口令
+                  <input type="checkbox" id="assist-pin" />
+                  <span data-i18n="mesh.optPin">6 位 PIN 加密</span>
                 </label>
               </div>
             </details>
           </div>
 
           <div class="card action-card">
-            <div class="step-tag">让别人临时帮我操作</div>
-            <h3>接受临时协助</h3>
-            <p class="muted">
-              把对方发来的<strong>协助口令</strong>粘贴到下面并点击接受。你想断开时随时点「结束」或关掉软件即可。
-            </p>
-            <textarea id="assist-join-token" rows="3" placeholder="在这里粘贴对方发来的协助口令…"></textarea>
+            <div class="card-kicker" data-i18n="assist.targetTag">被控端</div>
+            <h3 data-i18n="assist.joinTitle">接受协助</h3>
+            <p class="muted" data-i18n="assist.joinDesc">输入对方发来的口令</p>
+            <textarea id="assist-join-token" rows="3" data-i18n-placeholder="assist.joinPlaceholder" placeholder="粘贴协助口令…"></textarea>
             <div id="assist-pin-wrap" class="hidden">
-              <label>
-                该口令需要 6 位数字密码
-                <input id="assist-join-pin" type="password" placeholder="输入对方告知的 6 位密码" />
-              </label>
+              <input id="assist-join-pin" type="password" data-i18n-placeholder="common.pinPlaceholder" placeholder="输入 6 位 PIN" />
             </div>
-            <button class="btn primary large-btn" id="btn-assist-join">接受临时协助</button>
+            <button class="btn primary large-btn" id="btn-assist-join" data-i18n="assist.joinBtn">接受协助</button>
           </div>
         </div>
       </section>
@@ -214,29 +229,29 @@
       <section id="view-doctor" class="view">
         <header class="view-header">
           <div>
-            <h2>网络体检</h2>
-            <p class="muted">画面卡顿、连不上或怀疑被代理软件拦截时，点一下即可排查原因（只检查，不乱改你的配置）。</p>
+            <h2 data-i18n="doctor.title">网络体检</h2>
+            <p class="muted" data-i18n="doctor.sub">只读诊断直连、代理与硬编状态</p>
           </div>
           <div class="actions">
-            <button class="btn primary" id="btn-run-doctor">开始体检</button>
+            <button class="btn primary" id="btn-run-doctor" data-i18n="doctor.runBtn">开始体检</button>
           </div>
         </header>
 
         <div id="doctor-checks" class="checks-list">
-          <div class="card empty">点击右上角「开始体检」，自动检查网络直连质量、远程桌面设置、代理软件冲突与硬件加速。</div>
+          <div class="card empty" data-i18n="doctor.empty">点击「开始体检」检测网络与环境状态</div>
         </div>
 
         <div id="doctor-fixes-card" class="card hidden">
-          <h3>发现可一键修复的问题</h3>
+          <h3 data-i18n="doctor.fixesTitle">可修复项</h3>
           <div id="doctor-fixes-list" class="fix-list"></div>
         </div>
 
         <details id="doctor-yaml-card" class="card advanced-card hidden">
-          <summary>代理软件（FlClash / Clash）放行规则参考（使用免提权模式时一般不需要配置）</summary>
+          <summary data-i18n="doctor.yamlSummary">代理软件放行规则（YAML）</summary>
           <div class="advanced-body" style="margin-top: 12px;">
             <div class="card-header">
-              <span class="muted small">TetherDesk 绝不会擅自修改你的代理配置；仅在使用虚拟网卡模式且被代理拦截时手动复制。</span>
-              <button class="btn secondary small-btn" id="btn-copy-yaml">复制规则</button>
+              <span class="muted small" data-i18n="doctor.yamlHint">不会自动修改你的代理配置，按需手动复制</span>
+              <button class="btn secondary small-btn" id="btn-copy-yaml" data-i18n="common.copy">复制</button>
             </div>
             <pre id="doctor-yaml" class="code-block"></pre>
           </div>
@@ -247,12 +262,12 @@
       <section id="view-peers" class="view">
         <header class="view-header">
           <div>
-            <h2>连接节点（自动维护）</h2>
-            <p class="muted">软件会自动挑选最快且可用的免费握手节点来帮两台电脑找到彼此，平时无需手动操作。</p>
+            <h2 data-i18n="peers.title">连接节点</h2>
+            <p class="muted" data-i18n="peers.sub">自动优选，通常无需手动操作</p>
           </div>
           <div class="actions">
-            <button class="btn secondary" id="btn-probe-peers">测速检查</button>
-            <button class="btn primary" id="btn-apply-peers">测速并切换最优节点</button>
+            <button class="btn secondary" id="btn-probe-peers" data-i18n="peers.probeBtn">测速</button>
+            <button class="btn primary" id="btn-apply-peers" data-i18n="peers.applyBtn">切换最优</button>
           </div>
         </header>
 
@@ -263,16 +278,99 @@
             <table>
               <thead>
                 <tr>
-                  <th>节点地址</th>
-                  <th>状态</th>
-                  <th>延迟</th>
-                  <th>说明</th>
+                  <th data-i18n="peers.colNode">节点</th>
+                  <th data-i18n="peers.colStatus">状态</th>
+                  <th data-i18n="peers.colRtt">延迟</th>
+                  <th data-i18n="peers.colNote">说明</th>
                 </tr>
               </thead>
               <tbody id="peers-tbody">
-                <tr><td colspan="4" class="empty">点击「测速检查」查看当前可用节点。</td></tr>
+                <tr><td colspan="4" class="empty" data-i18n="peers.empty">点击「测速」查看节点状态</td></tr>
               </tbody>
             </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW 5: SETTINGS -->
+      <section id="view-settings" class="view">
+        <header class="view-header">
+          <div>
+            <h2 data-i18n="settings.title">设置</h2>
+            <p class="muted" data-i18n="settings.sub">语言、自启动与版本更新</p>
+          </div>
+        </header>
+
+        <div class="card settings-card">
+          <!-- Language -->
+          <div class="setting-row">
+            <div>
+              <div class="setting-label" data-i18n="settings.langTitle">界面语言</div>
+              <div class="muted small" data-i18n="settings.langDesc">切换中文或英文显示</div>
+            </div>
+            <div class="segmented" id="lang-segmented">
+              <button class="seg-btn active" data-lang="zh">简体中文</button>
+              <button class="seg-btn" data-lang="en">English</button>
+            </div>
+          </div>
+
+          <div class="divider"></div>
+
+          <!-- Autostart -->
+          <div class="setting-row">
+            <div>
+              <div class="setting-label" data-i18n="settings.autostartTitle">开机自启动</div>
+              <div class="muted small" data-i18n="settings.autostartDesc">登录系统时自动启动 TetherDesk</div>
+            </div>
+            <label class="switch">
+              <input type="checkbox" id="toggle-autostart" />
+              <span class="slider"></span>
+            </label>
+          </div>
+
+          <div class="divider"></div>
+
+          <!-- Auto Update -->
+          <div class="setting-row">
+            <div>
+              <div class="setting-label" data-i18n="settings.autoUpdateTitle">自动检查更新</div>
+              <div class="muted small" data-i18n="settings.autoUpdateDesc">启动时自动检测 GitHub Releases 新版本</div>
+            </div>
+            <label class="switch">
+              <input type="checkbox" id="toggle-autoupdate" checked />
+              <span class="slider"></span>
+            </label>
+          </div>
+
+          <div class="divider"></div>
+
+          <!-- Check & Perform Update -->
+          <div class="setting-row">
+            <div>
+              <div class="setting-label">
+                <span data-i18n="settings.versionTitle">版本与更新</span>
+                <span class="ver-chip" id="settings-version-chip">v0.1.0</span>
+              </div>
+              <div class="muted small" id="update-status-text" data-i18n="settings.updateIdle">点击检查是否有新版本</div>
+            </div>
+            <div class="actions">
+              <button class="btn secondary" id="btn-check-update" data-i18n="settings.checkBtn">检查更新</button>
+              <button class="btn primary hidden" id="btn-do-update" data-i18n="settings.updateNowBtn">立即更新</button>
+            </div>
+          </div>
+
+          <div class="divider"></div>
+
+          <!-- GitHub Releases -->
+          <div class="setting-row">
+            <div>
+              <div class="setting-label">GitHub Releases</div>
+              <div class="muted small" data-i18n="settings.releasesDesc">查看历史版本、更新日志与全平台安装包</div>
+            </div>
+            <div class="actions">
+              <button class="btn secondary" id="btn-open-releases" data-i18n="settings.openReleasesBtn">打开 Releases ↗</button>
+              <button class="btn ghost" id="btn-open-repo">GitHub ↗</button>
+            </div>
           </div>
         </div>
       </section>

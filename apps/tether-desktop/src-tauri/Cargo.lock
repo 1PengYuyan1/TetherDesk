@@ -3864,7 +3864,7 @@ dependencies = [
 
 [[package]]
 name = "tether-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "argon2",
  "base64 0.22.1",
@@ -3893,9 +3893,11 @@ dependencies = [
 
 [[package]]
 name = "tether-desktop"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chrono",
+ "dirs 5.0.1",
+ "reqwest 0.12.28",
  "serde",
  "serde_json",
  "tauri",

@@ -363,6 +363,12 @@ pub fn stop_mesh_daemon(cfg: &TetherConfig) -> Result<bool> {
                 .status();
         }
     }
+    #[cfg(not(unix))]
+    {
+        let _ = Command::new("taskkill")
+            .args(["/PID", &pid.to_string(), "/F"])
+            .status();
+    }
     let _ = fs::remove_file(&pid_path);
     Ok(true)
 }
