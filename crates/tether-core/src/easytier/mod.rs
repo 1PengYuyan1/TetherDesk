@@ -865,7 +865,7 @@ pub async fn inspect_mesh_devices(
                     async {
                         match rd_port {
                             Some(lp) => {
-                                rustdesk::probe_tcp_port("127.0.0.1", lp, probe_timeout).await
+                                rustdesk::probe_tcp_banner("127.0.0.1", lp, probe_timeout).await
                             }
                             None => false,
                         }
@@ -873,7 +873,7 @@ pub async fn inspect_mesh_devices(
                     async {
                         match sp {
                             Some(lp) => {
-                                rustdesk::probe_tcp_port("127.0.0.1", lp, probe_timeout).await
+                                rustdesk::probe_tcp_banner("127.0.0.1", lp, probe_timeout).await
                             }
                             None => false,
                         }

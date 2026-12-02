@@ -595,9 +595,9 @@ function renderProfilesBar(profiles) {
       .map((p) => {
         const label = p.display_name ? `${p.display_name} (${p.network_name})` : p.network_name;
         const privTag = p.private_only ? " 🔒" : "";
-        return `<span class="profile-pill ${p.is_active ? "active" : ""}" onclick="switchProfile('${escapeHtml(p.network_name)}')">
+        return `<span class="profile-pill ${p.is_active ? "active" : ""}" data-action="switch-profile" data-network="${escapeHtml(p.network_name)}">
           <span>${escapeHtml(label)}${privTag}</span>
-          <button type="button" class="profile-del" title="Delete" onclick="event.stopPropagation(); deleteProfile('${escapeHtml(p.network_name)}')">×</button>
+          <button type="button" class="profile-del" title="Delete" data-action="delete-profile" data-network="${escapeHtml(p.network_name)}">×</button>
         </span>`;
       })
       .join("");
@@ -634,9 +634,9 @@ function renderTunnelsPanel(data, remotes) {
           <span class="mono small" style="margin-left: 8px;">${escapeHtml(f.local_bind)} → ${escapeHtml(f.remote_host)}:${f.remote_port}</span>
         </div>
         <div class="actions">
-          <button class="btn secondary small-btn" onclick="copyText('${escapeHtml(f.local_bind)}')">${t("common.copy")}</button>
-          <button class="btn secondary small-btn" onclick="openLocalTunnelWeb(${f.local_port})">${t("tunnels.openWeb")}</button>
-          <button class="btn ghost small-btn" onclick="removeTunnel('${escapeHtml(f.local_bind)}', ${f.local_port})">${t("tunnels.remove")}</button>
+          <button type="button" class="btn secondary small-btn" data-action="copy-text" data-text="${escapeHtml(f.local_bind)}">${t("common.copy")}</button>
+          <button type="button" class="btn secondary small-btn" data-action="open-tunnel-web" data-port="${f.local_port}">${t("tunnels.openWeb")}</button>
+          <button type="button" class="btn ghost small-btn" data-action="remove-tunnel" data-bind="${escapeHtml(f.local_bind)}" data-port="${f.local_port}">${t("tunnels.remove")}</button>
         </div>
       </div>`
     )
@@ -684,7 +684,14 @@ function renderOverview(data) {
       { kind: "vscode", name: "VS Code", available: false },
     ];
 
-    if (remotes.length === 0) {
+    const editingPrefInput =
+      document.activeElement &&
+      container.contains(document.activeElement) &&
+      document.activeElement.tagName === "INPUT";
+
+    if (editingPrefInput) {
+      // Avoid clobbering user input in the SSH/Note drawer during 5s polling
+    } else if (remotes.length === 0) {
       container.innerHTML = `<div class="card empty" style="grid-column: 1 / -1;">${escapeHtml(t("mesh.waitingPeers"))}</div>`;
     } else {
       container.innerHTML = remotes
@@ -707,7 +714,7 @@ function renderOverview(data) {
           const ideButtons = ides
             .map(
               (ide) =>
-                `<button type="button" class="ide-btn ${ide.available ? "detected" : ""}" onclick="openDeviceIde('${escapeHtml(d.ssh_alias)}', '${escapeHtml(d.hostname)}', '${escapeHtml(ide.kind)}')">${escapeHtml(ide.name)} ↗</button>`
+                `<button type="button" class="ide-btn ${ide.available ? "detected" : ""}" data-action="open-ide" data-ssh-alias="${escapeHtml(d.ssh_alias)}" data-hostname="${escapeHtml(d.hostname)}" data-ide-kind="${escapeHtml(ide.kind)}">${escapeHtml(ide.name)} ↗</button>`
             )
             .join("");
 
@@ -726,9 +733,9 @@ function renderOverview(data) {
                 <span>${sshState}</span>
               </div>
               <div class="device-btns">
-                <button class="btn primary" onclick="openDevice('${escapeHtml(rdTarget)}', false)">${t("mesh.openDesktop")}</button>
-                <button class="btn secondary" onclick="openDevice('${escapeHtml(d.ssh_alias)}', true)">${t("mesh.openSsh")}</button>
-                <button class="btn ghost small-btn" onclick="togglePrefDrawer('${escapeHtml(prefKey)}')">⚙ ${t("mesh.devicePrefsBtn")}</button>
+                <button type="button" class="btn primary" data-action="open-device" data-target="${escapeHtml(rdTarget)}" data-via-ssh="false">${t("mesh.openDesktop")}</button>
+                <button type="button" class="btn secondary" data-action="open-device" data-target="${escapeHtml(d.ssh_alias)}" data-via-ssh="true">${t("mesh.openSsh")}</button>
+                <button type="button" class="btn ghost small-btn" data-action="toggle-pref-drawer" data-pref-key="${escapeHtml(prefKey)}">⚙ ${t("mesh.devicePrefsBtn")}</button>
               </div>
               <div class="ide-row">${ideButtons}</div>
               <div class="device-pref-drawer ${drawerOpen ? "" : "hidden"}" id="pref-drawer-${safeId}">
@@ -738,7 +745,7 @@ function renderOverview(data) {
                 </div>
                 <input id="pref-dir-${safeId}" type="text" value="${escapeHtml(pref.remote_dir || "")}" placeholder="${escapeHtml(t("mesh.prefDirPh"))}" />
                 <div class="actions">
-                  <button class="btn primary small-btn" onclick="saveDevicePrefUi('${escapeHtml(d.hostname)}', '${safeId}')">${t("mesh.prefSave")}</button>
+                  <button type="button" class="btn primary small-btn" data-action="save-device-pref" data-hostname="${escapeHtml(d.hostname)}" data-safe-id="${escapeHtml(safeId)}">${t("mesh.prefSave")}</button>
                 </div>
               </div>
             </div>`;
@@ -890,6 +897,51 @@ window.removeTunnel = async (bindAddr, localPort) => {
     showToast(String(err), true);
   }
 };
+
+// Centralized CSP-safe click delegation for all dynamically rendered controls
+// (Tauri v2 injects script-src nonces/hashes which invalidate inline onclick="..." handlers).
+document.addEventListener("click", (e) => {
+  const el = e.target?.closest?.("[data-action]");
+  if (!el) return;
+  const action = el.dataset.action;
+  switch (action) {
+    case "open-device":
+      if (el.dataset.target) {
+        window.openDevice(el.dataset.target, el.dataset.viaSsh === "true");
+      }
+      break;
+    case "open-ide":
+      window.openDeviceIde(el.dataset.sshAlias, el.dataset.hostname, el.dataset.ideKind);
+      break;
+    case "toggle-pref-drawer":
+      window.togglePrefDrawer(el.dataset.prefKey);
+      break;
+    case "save-device-pref":
+      window.saveDevicePrefUi(el.dataset.hostname, el.dataset.safeId);
+      break;
+    case "switch-profile":
+      window.switchProfile(el.dataset.network);
+      break;
+    case "delete-profile":
+      e.stopPropagation();
+      window.deleteProfile(el.dataset.network);
+      break;
+    case "copy-text":
+      copyText(el.dataset.text || "");
+      break;
+    case "open-tunnel-web":
+      window.openLocalTunnelWeb(Number(el.dataset.port));
+      break;
+    case "remove-tunnel":
+      window.removeTunnel(el.dataset.bind, Number(el.dataset.port));
+      break;
+    case "apply-fix":
+      window.applyFix(el.dataset.kind);
+      break;
+    default:
+      break;
+  }
+});
 
 document.querySelectorAll(".preset-chip").forEach((chip) => {
   chip.addEventListener("click", () => {
@@ -1094,7 +1146,7 @@ function renderAssistPanel(assist) {
         <div style="flex: 1; min-width: 0;">
           <pre class="code-block">${escapeHtml(assist.token || "")}</pre>
           <div class="actions" style="margin-top: 10px;">
-            <button class="btn primary" onclick="openDevice('${escapeHtml(assist.local_forward)}', false)">${t("mesh.openDesktop")}</button>
+            <button type="button" class="btn primary" data-action="open-device" data-target="${escapeHtml(assist.local_forward || "")}" data-via-ssh="false">${t("mesh.openDesktop")}</button>
             <button class="btn secondary" id="btn-copy-assist-tok">${t("assist.copyToken")}</button>
             <button class="btn secondary" id="btn-copy-assist-cmd">${t("assist.copyCmd")}</button>
             <button class="btn secondary" id="btn-toggle-assist-qr">${t("common.qrCode")}</button>
@@ -1233,7 +1285,7 @@ async function runDoctorUi() {
         .map(
           (f) => `<div class="fix-row">
             <span>${escapeHtml(f.description)}</span>
-            <button class="btn primary small-btn" onclick="applyFix('${escapeHtml(f.kind)}')">${t("doctor.fixBtn")}</button>
+            <button type="button" class="btn primary small-btn" data-action="apply-fix" data-kind="${escapeHtml(f.kind)}">${t("doctor.fixBtn")}</button>
           </div>`
         )
         .join("");

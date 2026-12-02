@@ -5,6 +5,7 @@ use std::process::Command;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
+use tokio::io::AsyncReadExt;
 use tokio::net::TcpStream;
 
 use crate::error::{Result, TetherError};
@@ -282,9 +283,37 @@ pub async fn probe_tcp_port(host: &str, port: u16, timeout: Duration) -> bool {
         .unwrap_or(false)
 }
 
+/// Checks end-to-end reachability of a server-speaks-first TCP service (RustDesk `:21118` or
+/// OpenSSH `:22`) through a local port-forwarder (e.g. EasyTier `--no-tun`).
+///
+/// Unlike `probe_tcp_port`, this requires receiving at least 1 greeting byte within `timeout`,
+/// avoiding false positives where the local loopback forwarder completes TCP handshake before
+/// discovering the remote port is closed, firewalled, or unreachable.
+pub async fn probe_tcp_banner(host: &str, port: u16, timeout: Duration) -> bool {
+    let fut = async {
+        let mut stream = if let Ok(ip) = host.parse::<IpAddr>() {
+            TcpStream::connect(SocketAddr::new(ip, port)).await.ok()?
+        } else {
+            TcpStream::connect((host, port)).await.ok()?
+        };
+        let mut buf = [0u8; 8];
+        match stream.read(&mut buf).await {
+            Ok(n) if n > 0 => Some(true),
+            _ => Some(false),
+        }
+    };
+    tokio::time::timeout(timeout, fut)
+        .await
+        .ok()
+        .flatten()
+        .unwrap_or(false)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tokio::io::AsyncWriteExt;
+    use tokio::net::TcpListener;
 
     #[test]
     fn patches_direct_server_without_touching_other_fields() {
@@ -307,5 +336,28 @@ av1-test = 'Y'
         // Idempotent second call
         let (_, changed2) = patch_direct_server_toml(&patched).unwrap();
         assert!(!changed2);
+    }
+
+    #[tokio::test]
+    async fn probe_tcp_banner_distinguishes_live_banner_from_silent_forwarder() {
+        // 1. Live server-speaks-first listener (simulates RustDesk 21118 / OpenSSH 22)
+        let banner_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let banner_port = banner_listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            if let Ok((mut sock, _)) = banner_listener.accept().await {
+                let _ = sock.write_all(b"SSH-2.0-test\r\n").await;
+            }
+        });
+        assert!(probe_tcp_banner("127.0.0.1", banner_port, Duration::from_millis(500)).await);
+
+        // 2. Accept-only silent listener (simulates EasyTier local forwarder to dead/firewalled remote)
+        let silent_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let silent_port = silent_listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            if let Ok((_sock, _)) = silent_listener.accept().await {
+                tokio::time::sleep(Duration::from_secs(2)).await;
+            }
+        });
+        assert!(!probe_tcp_banner("127.0.0.1", silent_port, Duration::from_millis(180)).await);
     }
 }

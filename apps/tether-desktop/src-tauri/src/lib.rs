@@ -199,7 +199,7 @@ async fn get_overview(
 
     if node.running {
         if let Ok(enriched) =
-            easytier::inspect_mesh_devices(&cfg, &node, Duration::from_millis(650)).await
+            easytier::inspect_mesh_devices(&cfg, &node, Duration::from_millis(1200)).await
         {
             devices = enriched;
 

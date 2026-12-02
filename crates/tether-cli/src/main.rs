@@ -993,7 +993,7 @@ async fn cmd_list(args: ListArgs) -> Result<()> {
     let cfg = TetherConfig::load_or_default()?;
     let node_status = easytier::query_node_status_async(&cfg).await;
     let rows =
-        easytier::inspect_mesh_devices(&cfg, &node_status, Duration::from_millis(750)).await?;
+        easytier::inspect_mesh_devices(&cfg, &node_status, Duration::from_millis(1200)).await?;
 
     // Automatically & losslessly sync `~/.ssh/config` managed block for remote online mesh peers
     let mut ssh_synced = false;
