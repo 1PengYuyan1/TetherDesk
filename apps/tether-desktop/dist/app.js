@@ -2492,6 +2492,26 @@ function initLinuxExperience() {
 
   // Pause / play motion control (respects prefers-reduced-motion)
   let motionPaused = window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches || false;
+  let windowHidden = document.hidden;
+  let windowFocused = typeof document.hasFocus === "function" ? document.hasFocus() : true;
+  let needsStaticRedraw = true;
+  let rafId = 0;
+  let lastTs = performance.now();
+  let lastRenderTs = 0;
+  let frameCount = 0;
+
+  const scheduleFrame = () => {
+    if (!rafId && !windowHidden) {
+      lastTs = performance.now();
+      rafId = requestAnimationFrame(frame);
+    }
+  };
+
+  const requestRedraw = () => {
+    needsStaticRedraw = true;
+    scheduleFrame();
+  };
+
   const syncMotionIcons = () => {
     document.getElementById("icon-motion-pause")?.classList.toggle("hidden", motionPaused);
     document.getElementById("icon-motion-play")?.classList.toggle("hidden", !motionPaused);
@@ -2500,6 +2520,47 @@ function initLinuxExperience() {
   document.getElementById("btn-logo-motion")?.addEventListener("click", () => {
     motionPaused = !motionPaused;
     syncMotionIcons();
+    requestRedraw();
+  });
+
+  // Trigger immediate redraw when theme or showcase changes while paused
+  document.querySelectorAll("#settings-theme-picker .theme-chip, #dock-swatches .dock-swatch").forEach((el) => {
+    el.addEventListener("click", requestRedraw);
+  });
+  document.getElementById("btn-theme-prev")?.addEventListener("click", requestRedraw);
+  document.getElementById("btn-theme-next")?.addEventListener("click", requestRedraw);
+  document.getElementById("btn-sidebar-logo")?.addEventListener("click", requestRedraw);
+  document.getElementById("btn-showcase-toggle")?.addEventListener("click", requestRedraw);
+  document.getElementById("btn-showcase-expand")?.addEventListener("click", requestRedraw);
+
+  // Pause rendering completely when hidden to tray / minimized; wake instantly on focus/input
+  const setHiddenState = (hidden) => {
+    windowHidden = Boolean(hidden);
+    if (windowHidden && rafId) {
+      cancelAnimationFrame(rafId);
+      rafId = 0;
+    } else if (!windowHidden) {
+      requestRedraw();
+    }
+  };
+  document.addEventListener("visibilitychange", () => {
+    setHiddenState(document.hidden);
+  });
+  window.addEventListener("focus", () => {
+    windowFocused = true;
+    setHiddenState(false);
+  });
+  window.addEventListener("blur", () => {
+    windowFocused = false;
+  });
+  window.addEventListener("pointerdown", () => {
+    if (windowHidden) setHiddenState(false);
+  }, { passive: true });
+  document.getElementById("btn-win-close")?.addEventListener("click", () => {
+    setHiddenState(true);
+  });
+  document.getElementById("btn-win-min")?.addEventListener("click", () => {
+    setHiddenState(true);
   });
 
   // ===== 60fps LINUX MONOCHROME LIGHT-LINE TUX ↔ >_ TERMINAL RGB TIMEWARP ENGINE =====
@@ -2676,12 +2737,16 @@ function initLinuxExperience() {
       sidebarCanvas.width = Math.max(1, Math.round(sbW * dpr));
       sidebarCanvas.height = Math.max(1, Math.round(sbH * dpr));
     }
+    needsStaticRedraw = true;
   };
   resize();
   requestAnimationFrame(resize);
-  window.addEventListener("resize", resize);
+  window.addEventListener("resize", () => {
+    resize();
+    scheduleFrame();
+  });
 
-  // Smooth cursor parallax state
+  // Smooth cursor parallax state (Linux)
   let targetMouseX = 0;
   let targetMouseY = 0;
   let mouseX = 0;
@@ -2691,13 +2756,14 @@ function initLinuxExperience() {
     (e) => {
       targetMouseX = (e.clientX / Math.max(1, width) - 0.5) * 2;
       targetMouseY = (e.clientY / Math.max(1, height) - 0.5) * 2;
+      if (windowHidden) setHiddenState(false);
+      else if (motionPaused) requestRedraw();
     },
     { passive: true }
   );
 
   const CYCLE_DURATION = 13.2;
   let simTime = 1.9;
-  let lastTs = performance.now();
 
   function clamp01(v) {
     return v < 0 ? 0 : v > 1 ? 1 : v;
@@ -2859,7 +2925,7 @@ function initLinuxExperience() {
       c.fill();
     }
 
-    // Sculpted minimalist specular light-droplet (zero cartoon ring)
+    // Sculpted minimalist specular light-droplet (zero cartoon ring, zero CPU shadowBlur)
     const rx = isMini ? 13 : 9.5;
     const ry = isMini ? 17 : 13.5;
     const eyeGrad = c.createRadialGradient(ex + lx * 2.5, ey - 3, 1, ex, ey, ry * 1.15);
@@ -2867,8 +2933,6 @@ function initLinuxExperience() {
     eyeGrad.addColorStop(0.55, `rgba(${palette.rimRgb}, 0.72)`);
     eyeGrad.addColorStop(1, `rgba(${palette.rimRgb}, 0.14)`);
     c.fillStyle = eyeGrad;
-    c.shadowColor = `rgba(${palette.rimRgb}, 0.85)`;
-    c.shadowBlur = isMini ? 3 : 10;
     c.beginPath();
     c.ellipse(ex, ey, rx, ry, 0, 0, Math.PI * 2);
     c.fill();
@@ -2959,17 +3023,12 @@ function initLinuxExperience() {
       c.restore();
     }
 
-    // Soft outer bloom pass (sculpted optical glass contrast)
+    // Multi-tier concentric optical bloom (replaces expensive CPU shadowBlur on WebKitGTK)
     if (stNow) {
-      drawTuxTrimChannel(
-        c,
-        stNow,
-        makeRimGrad(0.5, 0.18, 0.09),
-        36,
-        `rgba(${palette.rimRgb}, 0.82)`,
-        isMini ? 7 : 30 * scale * 4,
-        false
-      );
+      if (!isMini) {
+        drawTuxTrimChannel(c, stNow, makeRimGrad(0.14, 0.06, 0.03), 58, null, 0, false);
+      }
+      drawTuxTrimChannel(c, stNow, makeRimGrad(0.32, 0.13, 0.07), isMini ? 36 : 30, null, 0, false);
     }
 
     // True temporal RGB Timewarp passes (warm leads on draw-in, cool trails on retract-out)
@@ -2978,29 +3037,13 @@ function initLinuxExperience() {
     if (stWarm) {
       c.save();
       c.translate(lx * 4 + 3, ly * 4 + 2);
-      drawTuxTrimChannel(
-        c,
-        stWarm,
-        palette.rgbWarm,
-        isMini ? 22 : 16,
-        palette.rgbWarm,
-        isMini ? 4 : 16,
-        true
-      );
+      drawTuxTrimChannel(c, stWarm, palette.rgbWarm, isMini ? 22 : 18, null, 0, true);
       c.restore();
     }
     if (stCool) {
       c.save();
       c.translate(-lx * 4 - 3, -ly * 4 - 2);
-      drawTuxTrimChannel(
-        c,
-        stCool,
-        palette.rgbCool,
-        isMini ? 22 : 16,
-        palette.rgbCool,
-        isMini ? 4 : 16,
-        true
-      );
+      drawTuxTrimChannel(c, stCool, palette.rgbCool, isMini ? 22 : 18, null, 0, true);
       c.restore();
     }
     c.restore();
@@ -3012,8 +3055,8 @@ function initLinuxExperience() {
         stNow,
         makeRimGrad(0.98, 0.44 + 0.16 * vis, 0.2),
         isMini ? 21 : 12,
-        palette.coreTint,
-        isMini ? 4 : 13,
+        null,
+        0,
         false
       );
 
@@ -3029,19 +3072,25 @@ function initLinuxExperience() {
           bellyGrad.addColorStop(0, `rgba(255, 255, 255, ${0.78 * stNow.detailVis})`);
           bellyGrad.addColorStop(0.55, `rgba(${palette.rimRgb}, ${0.42 * stNow.detailVis})`);
           bellyGrad.addColorStop(1, `rgba(${palette.rimRgb}, 0.04)`);
+          if (!isMini) {
+            c.strokeStyle = `rgba(${palette.rimRgb}, ${0.14 * stNow.detailVis})`;
+            c.lineWidth = 22;
+            c.stroke();
+          }
           c.strokeStyle = bellyGrad;
-          c.lineWidth = isMini ? 13 : 8;
-          c.shadowColor = `rgba(${palette.rimRgb}, 0.72)`;
-          c.shadowBlur = isMini ? 3 : 10;
+          c.lineWidth = isMini ? 13 : 8.5;
           c.stroke();
         }
 
         const [k0, k1] = stNow.beakArc;
         if (traceTrimmedPoly(c, TUX_BEAK_POLY, k0, k1, 1)) {
+          if (!isMini) {
+            c.strokeStyle = `rgba(${palette.rimRgb}, ${0.18 * stNow.detailVis})`;
+            c.lineWidth = 22;
+            c.stroke();
+          }
           c.strokeStyle = makeRimGrad(0.92, 0.56, 0.36);
           c.lineWidth = isMini ? 14 : 8.5;
-          c.shadowColor = palette.coreTint;
-          c.shadowBlur = isMini ? 3 : 10;
           c.stroke();
         }
 
@@ -3167,50 +3216,30 @@ function initLinuxExperience() {
       c.restore();
     }
 
-    // Temporal RGB Timewarp passes
+    // Temporal RGB Timewarp passes (zero CPU shadowBlur)
     c.save();
     c.globalCompositeOperation = "lighter";
     if (stWarm) {
       c.save();
       c.translate(ref.lightSide * 0.012 * R + 0.008 * R, 0.006 * R);
-      drawTerminalTrimChannel(
-        c,
-        stWarm,
-        R,
-        palette.rgbWarm,
-        Math.max(1.2, 0.036 * R),
-        palette.rgbWarm,
-        isMini ? 4 : 0.14 * R
-      );
+      drawTerminalTrimChannel(c, stWarm, R, palette.rgbWarm, Math.max(1.2, 0.04 * R), null, 0);
       c.restore();
     }
     if (stCool) {
       c.save();
       c.translate(-ref.lightSide * 0.012 * R - 0.008 * R, -0.006 * R);
-      drawTerminalTrimChannel(
-        c,
-        stCool,
-        R,
-        palette.rgbCool,
-        Math.max(1.2, 0.036 * R),
-        palette.rgbCool,
-        isMini ? 4 : 0.14 * R
-      );
+      drawTerminalTrimChannel(c, stCool, R, palette.rgbCool, Math.max(1.2, 0.04 * R), null, 0);
       c.restore();
     }
     c.restore();
 
     if (stNow) {
-      // Soft outer glow pass
-      drawTerminalTrimChannel(
-        c,
-        stNow,
-        R,
-        `rgba(${palette.rimRgb}, 0.28)`,
-        Math.max(1.5, 0.052 * R),
-        `rgba(${palette.rimRgb}, 0.85)`,
-        isMini ? 5 : 0.2 * R
-      );
+      // Multi-tier concentric feathered glow passes (replaces heavy CPU shadowBlur)
+      if (!isMini) {
+        drawTerminalTrimChannel(c, stNow, R, `rgba(${palette.rimRgb}, 0.045)`, Math.max(3, 0.145 * R), null, 0);
+        drawTerminalTrimChannel(c, stNow, R, `rgba(${palette.rimRgb}, 0.09)`, Math.max(2.2, 0.09 * R), null, 0);
+      }
+      drawTerminalTrimChannel(c, stNow, R, `rgba(${palette.rimRgb}, 0.2)`, Math.max(1.6, 0.054 * R), null, 0);
 
       // Left-to-right sweeping highlight across `>` and calm breathing `_`
       const sweepPeak = clamp01(0.18 + 0.64 * stNow.p);
@@ -3228,8 +3257,6 @@ function initLinuxExperience() {
       if (traceTrimmedPoly(c, TERM_CHEVRON_POLY, stNow.chevronU0, stNow.chevronU1, R)) {
         c.lineWidth = Math.max(1.25, isMini ? 0.062 * R : 0.032 * R);
         c.strokeStyle = promptGrad;
-        c.shadowColor = palette.coreTint;
-        c.shadowBlur = isMini ? 3 : 0.11 * R;
         c.stroke();
       }
 
@@ -3238,8 +3265,6 @@ function initLinuxExperience() {
         c.globalAlpha = stNow.cursorBreath;
         c.lineWidth = Math.max(1.25, isMini ? 0.062 * R : 0.032 * R);
         c.strokeStyle = promptGrad;
-        c.shadowColor = `rgba(${palette.rimRgb}, 0.92)`;
-        c.shadowBlur = isMini ? 3 : 0.15 * R;
         c.stroke();
         c.restore();
       }
@@ -3288,71 +3313,87 @@ function initLinuxExperience() {
   }
 
   function frame(now) {
+    rafId = 0;
+    if (windowHidden || document.hidden) return;
+
     const dt = Math.min(0.05, Math.max(0, (now - lastTs) / 1000));
     lastTs = now;
 
-    if (!document.hidden) {
-      if (!motionPaused) {
-        simTime += dt;
-      }
+    // Unfocused background windows throttle gently (~12fps) to minimize WebKitGTK software CPU
+    const minIntervalMs = windowFocused || showcaseActive ? 0 : 80;
+    if (!needsStaticRedraw && minIntervalMs > 0 && now - lastRenderTs < minIntervalMs) {
+      rafId = requestAnimationFrame(frame);
+      return;
+    }
+    lastRenderTs = now;
 
-      mouseX += (targetMouseX - mouseX) * 0.06;
-      mouseY += (targetMouseY - mouseY) * 0.06;
-
-      const palette = getLinuxThemeMeta(currentTheme);
-
-      if (sidebarCtx && sidebarCanvas) {
-        sidebarCtx.save();
-        sidebarCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
-        sidebarCtx.clearRect(0, 0, sbW, sbH);
-        const sbR = Math.min(sbW, sbH) * 0.39;
-        drawLinuxSequence(
-          sidebarCtx,
-          sbW * 0.5 + mouseX * 3.5,
-          sbH * 0.5 + mouseY * 2.5,
-          sbR,
-          simTime,
-          palette,
-          false
-        );
-        sidebarCtx.restore();
-      }
-
-      if (miniCtx && miniCanvas) {
-        miniCtx.clearRect(0, 0, miniCanvas.width, miniCanvas.height);
-        drawLinuxSequence(
-          miniCtx,
-          miniCanvas.width * 0.5,
-          miniCanvas.height * 0.51,
-          miniCanvas.height * 0.38,
-          simTime,
-          palette,
-          true
-        );
-      }
-
-      if (showcaseActive && showcaseCtx && showcaseCanvas) {
-        showcaseCtx.save();
-        showcaseCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
-        showcaseCtx.clearRect(0, 0, width, height);
-        const bigR = Math.min(width, height) * 0.245;
-        drawLinuxSequence(
-          showcaseCtx,
-          width * 0.5 + mouseX * 14,
-          height * 0.46 + mouseY * 10,
-          bigR,
-          simTime,
-          palette,
-          false
-        );
-        showcaseCtx.restore();
-      }
+    if (!motionPaused) {
+      simTime += dt;
     }
 
-    requestAnimationFrame(frame);
+    const dxMouse = targetMouseX - mouseX;
+    const dyMouse = targetMouseY - mouseY;
+    mouseX += dxMouse * 0.06;
+    mouseY += dyMouse * 0.06;
+    const mouseSettled = Math.abs(dxMouse) < 0.002 && Math.abs(dyMouse) < 0.002;
+
+    const palette = getLinuxThemeMeta(currentTheme);
+
+    if (sidebarCtx && sidebarCanvas) {
+      sidebarCtx.save();
+      sidebarCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      sidebarCtx.clearRect(0, 0, sbW, sbH);
+      const sbR = Math.min(sbW, sbH) * 0.39;
+      drawLinuxSequence(
+        sidebarCtx,
+        sbW * 0.5 + mouseX * 3.5,
+        sbH * 0.5 + mouseY * 2.5,
+        sbR,
+        simTime,
+        palette,
+        false
+      );
+      sidebarCtx.restore();
+    }
+
+    if (miniCtx && miniCanvas && (needsStaticRedraw || (frameCount & 1) === 0)) {
+      miniCtx.clearRect(0, 0, miniCanvas.width, miniCanvas.height);
+      drawLinuxSequence(
+        miniCtx,
+        miniCanvas.width * 0.5,
+        miniCanvas.height * 0.51,
+        miniCanvas.height * 0.38,
+        simTime,
+        palette,
+        true
+      );
+    }
+    frameCount += 1;
+
+    if (showcaseActive && showcaseCtx && showcaseCanvas) {
+      showcaseCtx.save();
+      showcaseCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      showcaseCtx.clearRect(0, 0, width, height);
+      const bigR = Math.min(width, height) * 0.245;
+      drawLinuxSequence(
+        showcaseCtx,
+        width * 0.5 + mouseX * 14,
+        height * 0.46 + mouseY * 10,
+        bigR,
+        simTime,
+        palette,
+        false
+      );
+      showcaseCtx.restore();
+    }
+
+    needsStaticRedraw = false;
+    if (!motionPaused || !mouseSettled) {
+      rafId = requestAnimationFrame(frame);
+    }
   }
 
-  requestAnimationFrame(frame);
+  scheduleFrame();
 }
 
 async function initPlatformChrome() {

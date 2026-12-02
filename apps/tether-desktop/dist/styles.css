@@ -1937,8 +1937,11 @@ body.platform-linux[data-mac-theme="deep-sequoia"] {
   --mac-logo-mini-bg: radial-gradient(circle at 50% 54%, rgba(34, 102, 110, 0.64) 0%, rgba(8, 28, 34, 0.82) 100%);
 }
 
+/* Static radial orbs on Linux: eliminates 60fps full-screen backdrop-filter re-blur on WebKitGTK */
 body.platform-linux .mac-aurora-orb {
-  filter: blur(36px);
+  filter: none;
+  animation: none;
+  will-change: auto;
 }
 
 body.platform-linux.mac-showcase .mac-logo-canvas {
@@ -2032,6 +2035,7 @@ body.platform-linux .mac-sidebar-logo-slot {
   background: transparent;
   box-shadow: none;
   overflow: visible;
+  contain: layout style;
   cursor: pointer;
   transition: transform 0.24s var(--ease);
 }
