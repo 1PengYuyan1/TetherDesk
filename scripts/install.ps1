@@ -152,18 +152,39 @@ try {
         Write-Host "[4/4] Checking EasyTier runtime..."
         $localCore = Join-Path $EasyTierBinDir "easytier-core.exe"
         $localCli = Join-Path $EasyTierBinDir "easytier-cli.exe"
-        if ((Test-Path $localCore) -and (Test-Path $localCli)) {
+        $localPacketDll = Join-Path $EasyTierBinDir "Packet.dll"
+        $localWintunDll = Join-Path $EasyTierBinDir "wintun.dll"
+        $sysPacketDll = Join-Path $env:SystemRoot "System32\Packet.dll"
+
+        $hasCompleteLocal = (Test-Path $localCore) -and (Test-Path $localCli) -and (Test-Path $localPacketDll) -and (Test-Path $localWintunDll)
+        $sysCoreCmd = Get-Command easytier-core -ErrorAction SilentlyContinue
+        $sysCliCmd = Get-Command easytier-cli -ErrorAction SilentlyContinue
+        $hasCompleteSystem = $false
+        if ($sysCoreCmd -and $sysCliCmd -and -not (Test-Path $localCore)) {
+            $sysCoreDir = Split-Path -Parent $sysCoreCmd.Source
+            $hasCompleteSystem = (Test-Path (Join-Path $sysCoreDir "Packet.dll")) -or (Test-Path $sysPacketDll)
+        }
+
+        if ($hasCompleteLocal) {
             Write-Host "  OK Isolated EasyTier runtime already present in $EasyTierBinDir"
-        } elseif ((Get-Command easytier-core -ErrorAction SilentlyContinue) -and (Get-Command easytier-cli -ErrorAction SilentlyContinue)) {
+        } elseif ($hasCompleteSystem) {
             Write-Host "  OK System EasyTier binaries already available; TetherDesk will run in isolated mode."
         } else {
-            Write-Host "  Downloading official EasyTier runtime into $EasyTierBinDir..."
+            Write-Host "  Downloading official EasyTier runtime (binaries + Packet.dll / wintun.dll) into $EasyTierBinDir..."
             $etRelease = Invoke-RestMethod -Uri "https://api.github.com/repos/EasyTier/EasyTier/releases/latest" -Headers @{ "User-Agent" = "TetherDesk-Installer" }
             $etAsset = $etRelease.assets | Where-Object { $_.name -match '^easytier-windows-x86_64-.*\.zip$' } | Select-Object -First 1
             if ($etAsset) {
                 $etZip = Join-Path $TmpDir $etAsset.name
                 $etExtract = Join-Path $TmpDir "easytier"
                 Invoke-WebRequest -Uri $etAsset.browser_download_url -OutFile $etZip -UseBasicParsing
+                if ($etAsset.digest -and $etAsset.digest -match '^sha256:([0-9a-fA-F]{64})$') {
+                    $expectedEtHash = $Matches[1].ToLowerInvariant()
+                    $actualEtHash = (Get-FileHash -Path $etZip -Algorithm SHA256).Hash.ToLowerInvariant()
+                    if ($expectedEtHash -ne $actualEtHash) {
+                        throw "EasyTier SHA256 mismatch! expected=$expectedEtHash actual=$actualEtHash"
+                    }
+                    Write-Host "  EasyTier SHA256 verified ($actualEtHash)"
+                }
                 Expand-Archive -Path $etZip -DestinationPath $etExtract -Force
                 $coreFile = Get-ChildItem -Path $etExtract -Recurse -Filter "easytier-core.exe" | Select-Object -First 1
                 $cliFile = Get-ChildItem -Path $etExtract -Recurse -Filter "easytier-cli.exe" | Select-Object -First 1
@@ -171,7 +192,12 @@ try {
                     New-Item -ItemType Directory -Path $EasyTierBinDir -Force | Out-Null
                     Copy-Item -Path $coreFile.FullName -Destination $localCore -Force
                     Copy-Item -Path $cliFile.FullName -Destination $localCli -Force
-                    Write-Host "  OK Installed EasyTier runtime -> $EasyTierBinDir"
+                    # Copy required Windows runtime sidecars (Packet.dll, wintun.dll, WinDivert64.sys, etc.)
+                    $sidecars = Get-ChildItem -Path $coreFile.DirectoryName -File | Where-Object { $_.Extension -in @(".dll", ".sys") }
+                    foreach ($sc in $sidecars) {
+                        Copy-Item -Path $sc.FullName -Destination (Join-Path $EasyTierBinDir $sc.Name) -Force
+                    }
+                    Write-Host "  OK Installed EasyTier runtime (+ $($sidecars.Name -join ', ')) -> $EasyTierBinDir"
                 } else {
                     Write-Warning "EasyTier archive layout unexpected; TetherDesk will auto-download on first run."
                 }

@@ -1,8 +1,9 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::{Command as StdCommand, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
@@ -46,9 +47,28 @@ struct ActiveAssist {
 struct AppState {
     assist: Mutex<Option<ActiveAssist>>,
     pending_deeplink: Mutex<Option<String>>,
+    ide_cache: Mutex<Option<(Instant, Vec<DetectedIde>)>>,
+    tray_available: AtomicBool,
 }
 
 impl AppState {
+    async fn cached_detected_ides(&self) -> Vec<DetectedIde> {
+        {
+            let guard = self.ide_cache.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some((ts, ides)) = guard.as_ref() {
+                if ts.elapsed() < Duration::from_secs(60) {
+                    return ides.clone();
+                }
+            }
+        }
+        let fresh = tokio::task::spawn_blocking(ide::detect_installed_ides)
+            .await
+            .unwrap_or_default();
+        let mut guard = self.ide_cache.lock().unwrap_or_else(|e| e.into_inner());
+        *guard = Some((Instant::now(), fresh.clone()));
+        fresh
+    }
+
     fn teardown_assist(&self) -> bool {
         let mut slot = self.assist.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(mut active) = slot.take() {
@@ -194,48 +214,56 @@ async fn get_overview(
     let cfg = TetherConfig::load_or_default().map_err(|e| e.to_string())?;
     let node = easytier::query_node_status_async(&cfg).await;
 
-    let mut devices = Vec::new();
-    let mut ssh_synced = false;
-
-    if node.running {
-        if let Ok(enriched) =
-            easytier::inspect_mesh_devices(&cfg, &node, Duration::from_millis(1200)).await
-        {
-            devices = enriched;
-
-            if sync_ssh {
-                let entries: Vec<SshHostEntry> = devices
-                    .iter()
-                    .filter(|d| !d.is_local && !d.ipv4.is_empty())
-                    .map(|d| SshHostEntry {
-                        alias: d.ssh_alias.clone(),
-                        hostname_ip: d.ssh_host.clone(),
-                        user: cfg
-                            .device_pref(&d.hostname)
-                            .and_then(|p| p.ssh_user.clone()),
-                        port: d.ssh_port,
-                    })
-                    .collect();
-                if let Ok(path) = ssh::default_ssh_config_path() {
-                    ssh_synced = ssh::sync_ssh_config(&path, &entries).unwrap_or(false);
-                }
-            }
-        }
-    }
-
-    let live_forwards = if node.running {
-        easytier::list_port_forwards_async(&cfg)
-            .await
-            .unwrap_or_default()
-    } else {
-        Vec::new()
-    };
-
     let saved_forwards = cfg
         .network
         .as_ref()
         .map(|n| n.custom_forwards.clone())
         .unwrap_or_default();
+
+    let (devices_res, live_forwards, detected_ides) = if node.running {
+        let forwards_fut = async {
+            if saved_forwards.is_empty() {
+                Vec::new()
+            } else {
+                easytier::list_port_forwards_async(&cfg)
+                    .await
+                    .unwrap_or_default()
+            }
+        };
+        let (dev_r, fwds, ides) = tokio::join!(
+            easytier::inspect_mesh_devices(&cfg, &node, Duration::from_millis(1200)),
+            forwards_fut,
+            state.cached_detected_ides(),
+        );
+        (dev_r.ok(), fwds, ides)
+    } else {
+        (None, Vec::new(), state.cached_detected_ides().await)
+    };
+
+    let mut devices = Vec::new();
+    let mut ssh_synced = false;
+
+    if let Some(enriched) = devices_res {
+        devices = enriched;
+
+        if sync_ssh {
+            let entries: Vec<SshHostEntry> = devices
+                .iter()
+                .filter(|d| !d.is_local && !d.ipv4.is_empty())
+                .map(|d| SshHostEntry {
+                    alias: d.ssh_alias.clone(),
+                    hostname_ip: d.ssh_host.clone(),
+                    user: cfg
+                        .device_pref(&d.hostname)
+                        .and_then(|p| p.ssh_user.clone()),
+                    port: d.ssh_port,
+                })
+                .collect();
+            if let Ok(path) = ssh::default_ssh_config_path() {
+                ssh_synced = ssh::sync_ssh_config(&path, &entries).unwrap_or(false);
+            }
+        }
+    }
     let custom_forwards: Vec<ActiveForwardView> = saved_forwards
         .into_iter()
         .map(|rule| {
@@ -356,7 +384,7 @@ async fn get_overview(
         profiles,
         custom_forwards,
         device_prefs: cfg.device_prefs.clone(),
-        detected_ides: ide::detect_installed_ides(),
+        detected_ides,
         node,
         devices,
         ssh_synced,
@@ -2001,8 +2029,12 @@ fn window_toggle_maximize(window: WebviewWindow) -> Result<bool, String> {
 }
 
 #[tauri::command]
-fn window_close(window: WebviewWindow) -> Result<(), String> {
-    window.hide().map_err(|e| e.to_string())
+fn window_close(window: WebviewWindow, state: State<'_, AppState>) -> Result<(), String> {
+    if state.tray_available.load(Ordering::Relaxed) {
+        window.hide().map_err(|e| e.to_string())
+    } else {
+        window.close().map_err(|e| e.to_string())
+    }
 }
 
 fn show_main_window(app: &AppHandle) {
@@ -2013,6 +2045,65 @@ fn show_main_window(app: &AppHandle) {
     }
 }
 
+fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
+    let show_item = MenuItem::with_id(app, "show", "Open TetherDesk", true, None::<&str>)?;
+    let stop_assist_item = MenuItem::with_id(
+        app,
+        "stop_assist",
+        "End Active Remote Assist",
+        true,
+        None::<&str>,
+    )?;
+    let stop_mesh_item = MenuItem::with_id(
+        app,
+        "stop_mesh",
+        "Stop Isolated Mesh Daemon",
+        true,
+        None::<&str>,
+    )?;
+    let quit_item = MenuItem::with_id(app, "quit", "Quit TetherDesk", true, None::<&str>)?;
+    let menu = Menu::with_items(
+        app,
+        &[&show_item, &stop_assist_item, &stop_mesh_item, &quit_item],
+    )?;
+
+    let mut tray_builder = TrayIconBuilder::new()
+        .menu(&menu)
+        .tooltip("TetherDesk — Encrypted P2P Mesh & Direct RustDesk")
+        .on_menu_event(|app, event| match event.id.as_ref() {
+            "show" => show_main_window(app),
+            "stop_assist" => {
+                app.state::<AppState>().teardown_assist();
+            }
+            "stop_mesh" => {
+                if let Ok(cfg) = TetherConfig::load_or_default() {
+                    let _ = easytier::stop_mesh_daemon(&cfg);
+                }
+            }
+            "quit" => {
+                app.state::<AppState>().teardown_assist();
+                app.exit(0);
+            }
+            _ => {}
+        })
+        .on_tray_icon_event(|tray, event| {
+            if let TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                ..
+            } = event
+            {
+                show_main_window(tray.app_handle());
+            }
+        });
+
+    if let Some(icon) = app.default_window_icon() {
+        tray_builder = tray_builder.icon(icon.clone());
+    }
+    let _tray = tray_builder.build(app)?;
+    Ok(())
+}
+
 pub fn run() {
     let initial_deeplink = std::env::args()
         .skip(1)
@@ -2020,66 +2111,25 @@ pub fn run() {
     let app_state = AppState {
         assist: Mutex::new(None),
         pending_deeplink: Mutex::new(initial_deeplink),
+        ide_cache: Mutex::new(None),
+        tray_available: AtomicBool::new(false),
     };
 
     let app = tauri::Builder::default()
         .manage(app_state)
         .setup(|app| {
-            let show_item = MenuItem::with_id(app, "show", "Open TetherDesk", true, None::<&str>)?;
-            let stop_assist_item = MenuItem::with_id(
-                app,
-                "stop_assist",
-                "End Active Remote Assist",
-                true,
-                None::<&str>,
-            )?;
-            let stop_mesh_item = MenuItem::with_id(
-                app,
-                "stop_mesh",
-                "Stop Isolated Mesh Daemon",
-                true,
-                None::<&str>,
-            )?;
-            let quit_item = MenuItem::with_id(app, "quit", "Quit TetherDesk", true, None::<&str>)?;
-            let menu = Menu::with_items(
-                app,
-                &[&show_item, &stop_assist_item, &stop_mesh_item, &quit_item],
-            )?;
-
-            let mut tray_builder = TrayIconBuilder::new()
-                .menu(&menu)
-                .tooltip("TetherDesk — Encrypted P2P Mesh & Direct RustDesk")
-                .on_menu_event(|app, event| match event.id.as_ref() {
-                    "show" => show_main_window(app),
-                    "stop_assist" => {
-                        app.state::<AppState>().teardown_assist();
-                    }
-                    "stop_mesh" => {
-                        if let Ok(cfg) = TetherConfig::load_or_default() {
-                            let _ = easytier::stop_mesh_daemon(&cfg);
-                        }
-                    }
-                    "quit" => {
-                        app.state::<AppState>().teardown_assist();
-                        app.exit(0);
-                    }
-                    _ => {}
-                })
-                .on_tray_icon_event(|tray, event| {
-                    if let TrayIconEvent::Click {
-                        button: MouseButton::Left,
-                        button_state: MouseButtonState::Up,
-                        ..
-                    } = event
-                    {
-                        show_main_window(tray.app_handle());
-                    }
-                });
-
-            if let Some(icon) = app.default_window_icon() {
-                tray_builder = tray_builder.icon(icon.clone());
+            match setup_tray(app) {
+                Ok(()) => {
+                    app.state::<AppState>()
+                        .tray_available
+                        .store(true, Ordering::Relaxed);
+                }
+                Err(err) => {
+                    eprintln!(
+                        "Warning: system tray unavailable ({err}); continuing with main window only"
+                    );
+                }
             }
-            let _tray = tray_builder.build(app)?;
 
             // On Linux/GTK, disable the heavy native grey titlebar so TetherDesk renders
             // the unified Apple dark frosted-glass frameless chrome (macOS keeps native Overlay).
@@ -2092,10 +2142,17 @@ pub fn run() {
             Ok(())
         })
         .on_window_event(|window, event| {
-            // Hide to system tray when user closes the window; Quit from tray exits cleanly
+            // Hide to system tray when tray is available; otherwise let the window close cleanly
             if let WindowEvent::CloseRequested { api, .. } = event {
-                let _ = window.hide();
-                api.prevent_close();
+                if window
+                    .app_handle()
+                    .state::<AppState>()
+                    .tray_available
+                    .load(Ordering::Relaxed)
+                {
+                    let _ = window.hide();
+                    api.prevent_close();
+                }
             }
         })
         .invoke_handler(tauri::generate_handler![

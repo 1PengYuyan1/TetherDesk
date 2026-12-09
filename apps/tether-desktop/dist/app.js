@@ -570,14 +570,26 @@ document.querySelectorAll(".nav-btn").forEach((btn) => {
 });
 
 // ===== OVERVIEW & MESH =====
+let overviewInFlight = false;
+
+function setInnerHtmlIfChanged(el, html) {
+  if (!el || el._lastHtml === html) return false;
+  el._lastHtml = html;
+  el.innerHTML = html;
+  return true;
+}
+
 async function refreshOverview(syncSsh = false) {
-  if (!invoke) return;
+  if (!invoke || overviewInFlight) return;
+  overviewInFlight = true;
   try {
     const data = await invoke("get_overview", { syncSsh });
     latestOverview = data;
     renderOverview(data);
   } catch (err) {
     showToast(String(err), true);
+  } finally {
+    overviewInFlight = false;
   }
 }
 
@@ -589,7 +601,7 @@ function renderProfilesBar(profiles) {
     return;
   }
   bar.classList.remove("hidden");
-  bar.innerHTML =
+  const html =
     `<span class="muted small">${escapeHtml(t("mesh.profilesLabel"))}</span>` +
     profiles
       .map((p) => {
@@ -601,6 +613,7 @@ function renderProfilesBar(profiles) {
         </span>`;
       })
       .join("");
+  setInnerHtmlIfChanged(bar, html);
 }
 
 function renderTunnelsPanel(data, remotes) {
@@ -609,26 +622,26 @@ function renderTunnelsPanel(data, remotes) {
   if (!sel || !listEl) return;
 
   const prevVal = sel.value;
-  if (remotes.length === 0) {
-    sel.innerHTML = `<option value="">--</option>`;
-  } else {
-    sel.innerHTML = remotes
-      .map((d) => `<option value="${escapeHtml(d.ipv4)}|${escapeHtml(d.hostname)}">${escapeHtml(d.hostname)} (${escapeHtml(d.ipv4)})</option>`)
-      .join("");
-    if (prevVal && [...sel.options].some((o) => o.value === prevVal)) {
-      sel.value = prevVal;
-    }
+  const selHtml =
+    remotes.length === 0
+      ? `<option value="">--</option>`
+      : remotes
+          .map(
+            (d) =>
+              `<option value="${escapeHtml(d.ipv4)}|${escapeHtml(d.hostname)}">${escapeHtml(d.hostname)} (${escapeHtml(d.ipv4)})</option>`
+          )
+          .join("");
+  if (setInnerHtmlIfChanged(sel, selHtml) && prevVal && [...sel.options].some((o) => o.value === prevVal)) {
+    sel.value = prevVal;
   }
 
   const fwds = data.custom_forwards || [];
-  if (fwds.length === 0) {
-    listEl.innerHTML = `<div class="muted small" style="padding: 6px 2px;">${escapeHtml(t("tunnels.empty"))}</div>`;
-    return;
-  }
-
-  listEl.innerHTML = fwds
-    .map(
-      (f) => `<div class="tunnel-row">
+  const listHtml =
+    fwds.length === 0
+      ? `<div class="muted small" style="padding: 6px 2px;">${escapeHtml(t("tunnels.empty"))}</div>`
+      : fwds
+          .map(
+            (f) => `<div class="tunnel-row">
         <div>
           <span class="badge ${f.active ? "pass" : "warn"}">${escapeHtml(f.label)}</span>
           <span class="mono small" style="margin-left: 8px;">${escapeHtml(f.local_bind)} → ${escapeHtml(f.remote_host)}:${f.remote_port}</span>
@@ -639,8 +652,9 @@ function renderTunnelsPanel(data, remotes) {
           <button type="button" class="btn ghost small-btn" data-action="remove-tunnel" data-bind="${escapeHtml(f.local_bind)}" data-port="${f.local_port}">${t("tunnels.remove")}</button>
         </div>
       </div>`
-    )
-    .join("");
+          )
+          .join("");
+  setInnerHtmlIfChanged(listEl, listHtml);
 }
 
 const openPrefDrawers = new Set();
@@ -692,9 +706,12 @@ function renderOverview(data) {
     if (editingPrefInput) {
       // Avoid clobbering user input in the SSH/Note drawer during 5s polling
     } else if (remotes.length === 0) {
-      container.innerHTML = `<div class="card empty" style="grid-column: 1 / -1;">${escapeHtml(t("mesh.waitingPeers"))}</div>`;
+      setInnerHtmlIfChanged(
+        container,
+        `<div class="card empty" style="grid-column: 1 / -1;">${escapeHtml(t("mesh.waitingPeers"))}</div>`
+      );
     } else {
-      container.innerHTML = remotes
+      const devicesHtml = remotes
         .map((d) => {
           const prefKey = (d.hostname || "").toLowerCase();
           const pref = prefsMap[prefKey] || {};
@@ -751,6 +768,7 @@ function renderOverview(data) {
             </div>`;
         })
         .join("");
+      setInnerHtmlIfChanged(container, devicesHtml);
     }
 
     renderTunnelsPanel(data, remotes);
@@ -1106,13 +1124,17 @@ document.getElementById("btn-join-mesh").onclick = async (e) => {
 };
 
 // ===== ASSIST =====
+let latestAssistSnap = null;
+
 function renderAssistPanel(assist) {
   const panel = document.getElementById("assist-active-panel");
   const setupCards = document.getElementById("assist-setup-cards");
   const stopBtn = document.getElementById("btn-stop-assist");
   const badge = document.getElementById("assist-badge");
 
-  if (!assist || !assist.active) {
+  latestAssistSnap = assist && assist.active ? assist : null;
+
+  if (!latestAssistSnap) {
     panel.classList.add("hidden");
     setupCards.classList.remove("hidden");
     stopBtn.classList.add("hidden");
@@ -1136,7 +1158,7 @@ function renderAssistPanel(assist) {
           })
         )}</span>`
       : "";
-    panel.innerHTML = `
+    const hostHtml = `
       <div class="card-header">
         <h3>${t("assist.readyHost")}</h3>
         <div class="actions">${ttlBadge}${connBadge}</div>
@@ -1163,33 +1185,37 @@ function renderAssistPanel(assist) {
         </div>
       </details>
     `;
-    document.getElementById("btn-copy-assist-tok").onclick = () => copyText(assist.token || "");
-    document.getElementById("btn-copy-assist-cmd").onclick = () => copyText(assist.join_command || "");
-    document.getElementById("btn-toggle-assist-qr").onclick = async () => {
-      const box = document.getElementById("assist-qr-wrap");
-      if (!box || !assist.token) return;
-      if (!box.classList.contains("hidden")) {
-        box.classList.add("hidden");
-        return;
-      }
-      try {
-        box.innerHTML = await invoke("render_qr_svg", { content: assist.token });
-        box.classList.remove("hidden");
-      } catch (err) {
-        showToast(String(err), true);
-      }
-    };
-    document.getElementById("btn-copy-assist-mac").onclick = () => copyText(assist.macos_script || "");
-    document.getElementById("btn-copy-assist-linux").onclick = () => copyText(assist.linux_script || "");
-    document.getElementById("btn-copy-assist-win").onclick = () => copyText(assist.windows_script || "");
+    if (setInnerHtmlIfChanged(panel, hostHtml)) {
+      document.getElementById("btn-copy-assist-tok").onclick = () => copyText(latestAssistSnap?.token || "");
+      document.getElementById("btn-copy-assist-cmd").onclick = () => copyText(latestAssistSnap?.join_command || "");
+      document.getElementById("btn-toggle-assist-qr").onclick = async () => {
+        const box = document.getElementById("assist-qr-wrap");
+        const tok = latestAssistSnap?.token;
+        if (!box || !tok) return;
+        if (!box.classList.contains("hidden")) {
+          box.classList.add("hidden");
+          return;
+        }
+        try {
+          box.innerHTML = await invoke("render_qr_svg", { content: tok });
+          box.classList.remove("hidden");
+        } catch (err) {
+          showToast(String(err), true);
+        }
+      };
+      document.getElementById("btn-copy-assist-mac").onclick = () => copyText(latestAssistSnap?.macos_script || "");
+      document.getElementById("btn-copy-assist-linux").onclick = () => copyText(latestAssistSnap?.linux_script || "");
+      document.getElementById("btn-copy-assist-win").onclick = () => copyText(latestAssistSnap?.windows_script || "");
+    }
   } else {
-    panel.innerHTML = `
+    const targetHtml = `
       <div class="card-header">
         <h3>${t("assist.targetActive")}</h3>
         <span class="badge pass">${t("status.connected")}</span>
       </div>
       <p class="muted">${t("assist.targetActiveDesc")}</p>
     `;
+    setInnerHtmlIfChanged(panel, targetHtml);
   }
 }
 
@@ -2505,24 +2531,15 @@ function initLinuxExperience() {
   document.getElementById("btn-theme-prev")?.addEventListener("click", () => cycleTheme(-1));
   document.getElementById("btn-theme-next")?.addEventListener("click", () => cycleTheme(1));
 
-  // Cursor-tracking Liquid Glass reflection sweep on glass cards
-  document.addEventListener(
-    "pointermove",
-    (e) => {
-      const card = e.target?.closest?.(".card, .device-card");
-      if (!card) return;
-      const rect = card.getBoundingClientRect();
-      card.style.setProperty("--mx", `${e.clientX - rect.left}px`);
-      card.style.setProperty("--my", `${e.clientY - rect.top}px`);
-    },
-    { passive: true }
-  );
-
-  // Showcase mode toggle (fades UI so the 60fps glowing Tux ↔ >_ Terminal logo takes center stage)
+  // Showcase mode toggle (fades UI so the glowing Tux ↔ >_ Terminal logo takes center stage).
+  // Note: On Linux/WebKitGTK we intentionally omit per-pixel pointermove card glare (--mx/--my)
+  // to avoid synchronous getBoundingClientRect() reflows + full-card repaints during cursor motion.
   let showcaseActive = false;
+  let syncShowcaseCanvasSize = () => {};
   const setShowcase = (active) => {
     showcaseActive = Boolean(active);
     document.body.classList.toggle("mac-showcase", showcaseActive);
+    syncShowcaseCanvasSize();
   };
   document.getElementById("btn-sidebar-logo")?.addEventListener("click", () => {
     setShowcase(!showcaseActive);
@@ -2772,33 +2789,66 @@ function initLinuxExperience() {
   let height = 700;
   let sbW = 202;
   let sbH = 152;
-  let dpr = Math.min(window.devicePixelRatio || 1, 2);
+  let sbDpr = Math.min(window.devicePixelRatio || 1, 1.25);
+  let showcaseDpr = Math.min(window.devicePixelRatio || 1, 1.5);
+
+  syncShowcaseCanvasSize = () => {
+    if (!showcaseCanvas) return;
+    if (showcaseActive) {
+      showcaseDpr = Math.min(window.devicePixelRatio || 1, 1.5);
+      showcaseCanvas.width = Math.max(1, Math.round(width * showcaseDpr));
+      showcaseCanvas.height = Math.max(1, Math.round(height * showcaseDpr));
+    } else {
+      // Release full-window RGBA backing buffer when not in Showcase mode
+      showcaseCanvas.width = 1;
+      showcaseCanvas.height = 1;
+    }
+    needsStaticRedraw = true;
+  };
 
   const resize = () => {
-    dpr = Math.min(window.devicePixelRatio || 1, 2);
+    sbDpr = Math.min(window.devicePixelRatio || 1, 1.25);
+    showcaseDpr = Math.min(window.devicePixelRatio || 1, 1.5);
     width = window.innerWidth;
     height = window.innerHeight;
-    if (showcaseCanvas) {
-      showcaseCanvas.width = Math.max(1, Math.round(width * dpr));
-      showcaseCanvas.height = Math.max(1, Math.round(height * dpr));
-    }
+    syncShowcaseCanvasSize();
     if (sidebarCanvas) {
       const rect = sidebarCanvas.getBoundingClientRect();
       sbW = Math.max(140, Math.round(rect.width || 202));
       sbH = Math.max(100, Math.round(rect.height || 152));
-      sidebarCanvas.width = Math.max(1, Math.round(sbW * dpr));
-      sidebarCanvas.height = Math.max(1, Math.round(sbH * dpr));
+      sidebarCanvas.width = Math.max(1, Math.round(sbW * sbDpr));
+      sidebarCanvas.height = Math.max(1, Math.round(sbH * sbDpr));
     }
     needsStaticRedraw = true;
   };
   resize();
   requestAnimationFrame(resize);
+  let resizeDebounceTimer = 0;
   window.addEventListener("resize", () => {
-    resize();
-    scheduleFrame();
+    clearTimeout(resizeDebounceTimer);
+    resizeDebounceTimer = setTimeout(() => {
+      resize();
+      scheduleFrame();
+    }, 120);
   });
 
-  // Smooth cursor parallax state (Linux)
+  // Pause canvas redraws briefly during active scrolling so WebKitGTK keeps scroll 100% smooth
+  let scrollResumeTimer = 0;
+  let scrollingActive = false;
+  document.querySelector(".content")?.addEventListener(
+    "scroll",
+    () => {
+      scrollingActive = true;
+      clearTimeout(scrollResumeTimer);
+      scrollResumeTimer = setTimeout(() => {
+        scrollingActive = false;
+        if (!motionPaused && !windowHidden) scheduleFrame();
+      }, 160);
+    },
+    { passive: true }
+  );
+
+  // Smooth cursor parallax state (Linux — zero wakeups when motion is paused)
   let targetMouseX = 0;
   let targetMouseY = 0;
   let mouseX = 0;
@@ -2806,10 +2856,10 @@ function initLinuxExperience() {
   window.addEventListener(
     "pointermove",
     (e) => {
+      if (motionPaused && !showcaseActive) return;
       targetMouseX = (e.clientX / Math.max(1, width) - 0.5) * 2;
       targetMouseY = (e.clientY / Math.max(1, height) - 0.5) * 2;
       if (windowHidden) setHiddenState(false);
-      else if (motionPaused) requestRedraw();
     },
     { passive: true }
   );
@@ -3368,12 +3418,17 @@ function initLinuxExperience() {
     rafId = 0;
     if (windowHidden || document.hidden) return;
 
+    // Yield main thread & compositor completely while the user is scrolling
+    if (scrollingActive && !needsStaticRedraw) {
+      return;
+    }
+
     const dt = Math.min(0.05, Math.max(0, (now - lastTs) / 1000));
     lastTs = now;
 
-    // Unfocused background windows throttle gently (~12fps) to minimize WebKitGTK software CPU
-    const minIntervalMs = windowFocused || showcaseActive ? 0 : 80;
-    if (!needsStaticRedraw && minIntervalMs > 0 && now - lastRenderTs < minIntervalMs) {
+    // WebKitGTK-friendly frame pacing: smooth 30fps when focused/showcase, 5fps when unfocused
+    const minIntervalMs = windowFocused || showcaseActive ? 33 : 200;
+    if (!needsStaticRedraw && now - lastRenderTs < minIntervalMs) {
       rafId = requestAnimationFrame(frame);
       return;
     }
@@ -3385,15 +3440,16 @@ function initLinuxExperience() {
 
     const dxMouse = targetMouseX - mouseX;
     const dyMouse = targetMouseY - mouseY;
-    mouseX += dxMouse * 0.06;
-    mouseY += dyMouse * 0.06;
-    const mouseSettled = Math.abs(dxMouse) < 0.002 && Math.abs(dyMouse) < 0.002;
+    mouseX += dxMouse * 0.1;
+    mouseY += dyMouse * 0.1;
+    const mouseSettled = Math.abs(dxMouse) < 0.004 && Math.abs(dyMouse) < 0.004;
 
     const palette = getLinuxThemeMeta(currentTheme);
 
-    if (sidebarCtx && sidebarCanvas) {
+    // Skip sidebar canvas while Showcase mode hides the sidebar (opacity: 0)
+    if (!showcaseActive && sidebarCtx && sidebarCanvas) {
       sidebarCtx.save();
-      sidebarCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      sidebarCtx.setTransform(sbDpr, 0, 0, sbDpr, 0, 0);
       sidebarCtx.clearRect(0, 0, sbW, sbH);
       const sbR = Math.min(sbW, sbH) * 0.39;
       drawLinuxSequence(
@@ -3408,7 +3464,7 @@ function initLinuxExperience() {
       sidebarCtx.restore();
     }
 
-    if (miniCtx && miniCanvas && (needsStaticRedraw || (frameCount & 1) === 0)) {
+    if (miniCtx && miniCanvas && (needsStaticRedraw || (frameCount & 3) === 0)) {
       miniCtx.clearRect(0, 0, miniCanvas.width, miniCanvas.height);
       drawLinuxSequence(
         miniCtx,
@@ -3424,7 +3480,7 @@ function initLinuxExperience() {
 
     if (showcaseActive && showcaseCtx && showcaseCanvas) {
       showcaseCtx.save();
-      showcaseCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      showcaseCtx.setTransform(showcaseDpr, 0, 0, showcaseDpr, 0, 0);
       showcaseCtx.clearRect(0, 0, width, height);
       const bigR = Math.min(width, height) * 0.245;
       drawLinuxSequence(
@@ -3440,7 +3496,7 @@ function initLinuxExperience() {
     }
 
     needsStaticRedraw = false;
-    if (!motionPaused || !mouseSettled) {
+    if (!motionPaused || (showcaseActive && !mouseSettled)) {
       rafId = requestAnimationFrame(frame);
     }
   }
@@ -3490,13 +3546,17 @@ async function initPlatformChrome() {
       invoke("window_close").catch(() => {});
     });
 
+    let maxSyncTimer = 0;
     const syncMaximizeState = () => {
       const win = window.__TAURI__?.window?.getCurrentWindow?.();
       if (win?.isMaximized) {
         win.isMaximized().then(updateMaximizeIcon).catch(() => {});
       }
     };
-    window.addEventListener("resize", syncMaximizeState);
+    window.addEventListener("resize", () => {
+      clearTimeout(maxSyncTimer);
+      maxSyncTimer = setTimeout(syncMaximizeState, 120);
+    });
     syncMaximizeState();
 
     const RESIZE_DIR_MAP = {
@@ -3531,4 +3591,9 @@ async function initPlatformChrome() {
 initPlatformChrome();
 loadSettings();
 refreshOverview(false);
-setInterval(() => refreshOverview(false), 5000);
+setInterval(() => {
+  if (!document.hidden) refreshOverview(false);
+}, 5000);
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) refreshOverview(false);
+});

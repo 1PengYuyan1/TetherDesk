@@ -29,6 +29,11 @@
   "bundle": {
     "active": true,
     "targets": "all",
+    "category": "Utility",
+    "shortDescription": "Zero-relay-cost encrypted P2P mesh for direct RustDesk & SSH/IDE remote dev",
+    "longDescription": "TetherDesk pairs an isolated EasyTier P2P mesh with zero-config RustDesk direct IP, SSH/IDE remote development, and zero-sudo temporary remote assist.",
+    "homepage": "https://github.com/1PengYuyan1/TetherDesk",
+    "license": "MIT",
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",

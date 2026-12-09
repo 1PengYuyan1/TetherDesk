@@ -172,11 +172,15 @@ try {{
     }}
 
     $EtBin = $null
+    $SysPacketDll = Join-Path $env:SystemRoot "System32\Packet.dll"
     $LocalEt = Join-Path $env:USERPROFILE ".tetherdesk\bin\easytier-core.exe"
-    if (Test-Path $LocalEt) {{
+    if ((Test-Path $LocalEt) -and ((Test-Path (Join-Path (Split-Path -Parent $LocalEt) "Packet.dll")) -or (Test-Path $SysPacketDll))) {{
         $EtBin = $LocalEt
     }} elseif (Get-Command easytier-core -ErrorAction SilentlyContinue) {{
-        $EtBin = (Get-Command easytier-core).Source
+        $SysEt = (Get-Command easytier-core).Source
+        if ((Test-Path (Join-Path (Split-Path -Parent $SysEt) "Packet.dll")) -or (Test-Path $SysPacketDll)) {{
+            $EtBin = $SysEt
+        }}
     }}
 
     if (-not $EtBin) {{
@@ -208,7 +212,7 @@ try {{
         "--relay-network-whitelist", "",
         {ps_peers}
     )
-    $EtProc = Start-Process -FilePath $EtBin -ArgumentList $EtArgs -NoNewWindow -PassThru
+    $EtProc = Start-Process -FilePath $EtBin -WorkingDirectory (Split-Path -Parent $EtBin) -ArgumentList $EtArgs -NoNewWindow -PassThru
     $EtProc.WaitForExit()
 }} finally {{
     Write-Host ""
@@ -418,6 +422,8 @@ mod tests {
         assert!(script.contains("--enable-kcp-proxy"));
         assert!(script.contains("finally {"));
         assert!(script.contains("easytier-windows-"));
+        assert!(script.contains("Packet.dll"));
+        assert!(script.contains("-WorkingDirectory"));
         assert!(script.contains("10.127.250.2/24"));
     }
 }

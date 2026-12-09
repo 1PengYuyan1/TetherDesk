@@ -75,12 +75,93 @@ pub struct PortForwardEntry {
     pub dst_addr: String,
 }
 
+const WINDOWS_REQUIRED_SIDECARS: &[&str] = &["Packet.dll", "wintun.dll"];
+
+/// Returns true if `file_name` is a Windows EasyTier runtime sidecar library/driver (`.dll` / `.sys`),
+/// such as `Packet.dll`, `wintun.dll`, or `WinDivert64.sys`.
+pub fn is_windows_runtime_sidecar(file_name: &str) -> bool {
+    let ext = Path::new(file_name)
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("");
+    ext.eq_ignore_ascii_case("dll") || ext.eq_ignore_ascii_case("sys")
+}
+
+/// Case-insensitive file presence check inside `dir`.
+fn dir_has_file_ci(dir: &Path, expected_name: &str) -> bool {
+    if dir.join(expected_name).is_file() {
+        return true;
+    }
+    let Ok(entries) = fs::read_dir(dir) else {
+        return false;
+    };
+    entries.flatten().any(|entry| {
+        entry
+            .file_name()
+            .to_str()
+            .map(|n| n.eq_ignore_ascii_case(expected_name))
+            .unwrap_or(false)
+            && entry.path().is_file()
+    })
+}
+
+/// Returns any required Windows runtime sidecar DLLs (`Packet.dll`, `wintun.dll`) missing from `dir`.
+pub fn missing_windows_sidecars_in_dir(dir: &Path) -> Vec<&'static str> {
+    WINDOWS_REQUIRED_SIDECARS
+        .iter()
+        .copied()
+        .filter(|name| !dir_has_file_ci(dir, name))
+        .collect()
+}
+
+/// On Windows, reports required runtime DLLs (`Packet.dll`, `wintun.dll`) missing next to
+/// `~/.tetherdesk/bin/easytier-core.exe`. Always returns empty on non-Windows platforms.
+pub fn missing_windows_runtime_files(cfg: &TetherConfig) -> Vec<&'static str> {
+    #[cfg(windows)]
+    {
+        let bin_dir = cfg.bin_dir();
+        let local_core = bin_dir.join(exe_name("easytier-core"));
+        if local_core.is_file() {
+            return missing_windows_sidecars_in_dir(&bin_dir);
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = cfg;
+    }
+    Vec::new()
+}
+
+#[cfg(windows)]
+fn system32_has_packet_dll() -> bool {
+    let root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".to_string());
+    dir_has_file_ci(&PathBuf::from(root).join("System32"), "Packet.dll")
+}
+
+/// On Windows, `easytier-core.exe` statically imports `packet.dll`. Verifying its presence before
+/// launching avoids the blocking Windows loader error dialog ("packet.dll was not found").
+fn windows_core_has_packet_dll(core_path: &Path) -> bool {
+    #[cfg(windows)]
+    {
+        let beside_core = core_path
+            .parent()
+            .map(|dir| dir_has_file_ci(dir, "Packet.dll"))
+            .unwrap_or(false);
+        beside_core || system32_has_packet_dll()
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = core_path;
+        true
+    }
+}
+
 /// Locates `easytier-core` and `easytier-cli` in `~/.tetherdesk/bin` first, then standard PATH/system locations.
 pub fn find_binaries(cfg: &TetherConfig) -> Option<EasyTierBinaries> {
     let bin_dir = cfg.bin_dir();
     let local_core = bin_dir.join(exe_name("easytier-core"));
     let local_cli = bin_dir.join(exe_name("easytier-cli"));
-    if local_core.exists() && local_cli.exists() {
+    if local_core.exists() && local_cli.exists() && windows_core_has_packet_dll(&local_core) {
         let version = query_binary_version(&local_core);
         return Some(EasyTierBinaries {
             core: local_core,
@@ -91,6 +172,9 @@ pub fn find_binaries(cfg: &TetherConfig) -> Option<EasyTierBinaries> {
 
     let core = find_in_system_paths("easytier-core")?;
     let cli = find_in_system_paths("easytier-cli")?;
+    if !windows_core_has_packet_dll(&core) {
+        return None;
+    }
     let version = query_binary_version(&core);
     Some(EasyTierBinaries { core, cli, version })
 }
@@ -135,17 +219,35 @@ pub fn query_binary_version(bin: &Path) -> Option<String> {
     }
 }
 
-/// Ensures `easytier-core` and `easytier-cli` are available; if missing, downloads them directly
-/// from official EasyTier GitHub Releases (no 3rd-party mirrors, respects system proxy env vars).
+/// Ensures `easytier-core`, `easytier-cli`, and (on Windows) runtime DLLs (`Packet.dll`, `wintun.dll`)
+/// are available; if missing or incomplete, downloads them directly from official EasyTier GitHub Releases
+/// (no 3rd-party mirrors, respects system proxy env vars).
 pub async fn ensure_binaries(cfg: &TetherConfig) -> Result<EasyTierBinaries> {
     if let Some(bins) = find_binaries(cfg) {
+        #[cfg(windows)]
+        {
+            let bin_dir = cfg.bin_dir();
+            if bins.core.parent() == Some(bin_dir.as_path())
+                && !missing_windows_sidecars_in_dir(&bin_dir).is_empty()
+            {
+                return download_official_binaries_inner(&bin_dir, true).await;
+            }
+        }
         return Ok(bins);
     }
     download_official_binaries(&cfg.bin_dir()).await
 }
 
-/// Downloads official `easytier-core` and `easytier-cli` from GitHub Releases into `dest_dir`.
+/// Downloads official `easytier-core`, `easytier-cli`, and platform runtime sidecars (e.g. Windows
+/// `Packet.dll`, `wintun.dll`, `WinDivert64.sys`) from GitHub Releases into `dest_dir`.
 pub async fn download_official_binaries(dest_dir: &Path) -> Result<EasyTierBinaries> {
+    download_official_binaries_inner(dest_dir, false).await
+}
+
+async fn download_official_binaries_inner(
+    dest_dir: &Path,
+    preserve_locked_exes: bool,
+) -> Result<EasyTierBinaries> {
     let platform = current_platform();
     let asset_prefix = platform.easytier_asset_prefix()?;
 
@@ -211,14 +313,37 @@ pub async fn download_official_binaries(dest_dir: &Path) -> Result<EasyTierBinar
         }
     }
 
+    let (core, cli) =
+        extract_easytier_archive(&zip_bytes, dest_dir, cfg!(windows), preserve_locked_exes)?;
+    let version = query_binary_version(&core);
+
+    Ok(EasyTierBinaries { core, cli, version })
+}
+
+/// Extracts `easytier-core`, `easytier-cli`, and (for Windows archives) runtime sidecar `.dll`/`.sys`
+/// files (`Packet.dll`, `wintun.dll`, `WinDivert64.sys`) from an official EasyTier release archive.
+pub fn extract_easytier_archive(
+    zip_bytes: &[u8],
+    dest_dir: &Path,
+    is_windows: bool,
+    preserve_locked_exes: bool,
+) -> Result<(PathBuf, PathBuf)> {
     fs::create_dir_all(dest_dir).map_err(|e| TetherError::file_io(dest_dir, e))?;
 
     let cursor = std::io::Cursor::new(zip_bytes);
     let mut archive = zip::ZipArchive::new(cursor)
         .map_err(|e| TetherError::EasyTier(format!("failed to open EasyTier zip: {e}")))?;
 
-    let core_name = exe_name("easytier-core");
-    let cli_name = exe_name("easytier-cli");
+    let core_name = if is_windows {
+        "easytier-core.exe"
+    } else {
+        "easytier-core"
+    };
+    let cli_name = if is_windows {
+        "easytier-cli.exe"
+    } else {
+        "easytier-cli"
+    };
     let mut extracted_core = None;
     let mut extracted_cli = None;
 
@@ -226,25 +351,41 @@ pub async fn download_official_binaries(dest_dir: &Path) -> Result<EasyTierBinar
         let mut entry = archive
             .by_index(i)
             .map_err(|e| TetherError::EasyTier(format!("zip entry error: {e}")))?;
+        if entry.is_dir() {
+            continue;
+        }
         let file_name = Path::new(entry.name())
             .file_name()
             .and_then(|n| n.to_str())
             .unwrap_or("")
             .to_string();
-        if file_name == core_name || file_name == cli_name {
+        if file_name.is_empty() {
+            continue;
+        }
+        let is_core = file_name.eq_ignore_ascii_case(core_name);
+        let is_cli = file_name.eq_ignore_ascii_case(cli_name);
+        let is_sidecar = is_windows && is_windows_runtime_sidecar(&file_name);
+
+        if is_core || is_cli || is_sidecar {
             let mut buf = Vec::new();
             entry.read_to_end(&mut buf)?;
             let out_path = dest_dir.join(&file_name);
-            fs::write(&out_path, &buf).map_err(|e| TetherError::file_io(&out_path, e))?;
+            if let Err(e) = fs::write(&out_path, &buf) {
+                if preserve_locked_exes && (is_core || is_cli) && out_path.is_file() {
+                    // Existing binary may be locked by a running daemon during sidecar backfill.
+                } else {
+                    return Err(TetherError::file_io(&out_path, e));
+                }
+            }
             #[cfg(unix)]
-            {
+            if !is_windows && (is_core || is_cli) {
                 use std::os::unix::fs::PermissionsExt;
                 fs::set_permissions(&out_path, fs::Permissions::from_mode(0o755))
                     .map_err(|e| TetherError::file_io(&out_path, e))?;
             }
-            if file_name == core_name {
+            if is_core {
                 extracted_core = Some(out_path);
-            } else {
+            } else if is_cli {
                 extracted_cli = Some(out_path);
             }
         }
@@ -254,9 +395,7 @@ pub async fn download_official_binaries(dest_dir: &Path) -> Result<EasyTierBinar
         .ok_or_else(|| TetherError::EasyTier("archive did not contain easytier-core".into()))?;
     let cli = extracted_cli
         .ok_or_else(|| TetherError::EasyTier("archive did not contain easytier-cli".into()))?;
-    let version = query_binary_version(&core);
-
-    Ok(EasyTierBinaries { core, cli, version })
+    Ok((core, cli))
 }
 
 pub fn pid_file_path(cfg: &TetherConfig) -> PathBuf {
@@ -347,6 +486,12 @@ pub async fn start_mesh_daemon(cfg: &TetherConfig, no_tun: bool) -> Result<u32> 
         .map_err(|e| TetherError::file_io(&log_path, e))?;
 
     let mut cmd = hidden_cmd(&bins.core);
+    #[cfg(windows)]
+    if et_path.is_absolute() {
+        if let Some(core_dir) = bins.core.parent() {
+            cmd.current_dir(core_dir);
+        }
+    }
     cmd.arg("-c")
         .arg(&et_path)
         .arg("--rpc-portal")
@@ -378,8 +523,18 @@ pub async fn start_mesh_daemon(cfg: &TetherConfig, no_tun: bool) -> Result<u32> 
         }
         if !process_exists(pid) {
             let tail = read_log_tail(&log_path, 20);
+            let missing_dlls = missing_windows_runtime_files(cfg);
+            let dll_hint = if missing_dlls.is_empty() {
+                String::new()
+            } else {
+                format!(
+                    " Missing Windows runtime file(s) in {}: {} (run Kernel Upgrade or re-run installer).",
+                    cfg.bin_dir().display(),
+                    missing_dlls.join(", ")
+                )
+            };
             return Err(TetherError::EasyTier(format!(
-                "easytier-core exited early (check permissions if TUN mode needs root, or pass `--no-tun` / `--no-service`). Log:\n{tail}"
+                "easytier-core exited early (check permissions if TUN mode needs root, or pass `--no-tun` / `--no-service`).{dll_hint} Log:\n{tail}"
             )));
         }
     }
@@ -1255,6 +1410,10 @@ impl AssistSessionGuard {
         };
 
         let mut cmd = hidden_cmd(&bins.core);
+        #[cfg(windows)]
+        if let Some(core_dir) = bins.core.parent() {
+            cmd.current_dir(core_dir);
+        }
         cmd.args([
             "--no-tun",
             "--latency-first",
@@ -1429,5 +1588,62 @@ mod tests {
 
         let not_found = "INFO: No tasks are running which match the specified criteria.\r\n";
         assert!(!parse_windows_tasklist_has_pid(not_found, 4812));
+    }
+
+    #[test]
+    fn extracts_windows_easytier_archive_with_runtime_sidecars() {
+        use std::io::Write;
+
+        let mut buf = std::io::Cursor::new(Vec::new());
+        {
+            let mut zw = zip::ZipWriter::new(&mut buf);
+            let opts = zip::write::SimpleFileOptions::default();
+            zw.add_directory("easytier-windows-x86_64/", opts).unwrap();
+            for (name, body) in [
+                (
+                    "easytier-windows-x86_64/easytier-core.exe",
+                    b"core" as &[u8],
+                ),
+                ("easytier-windows-x86_64/easytier-cli.exe", b"cli"),
+                ("easytier-windows-x86_64/Packet.dll", b"packet-dll"),
+                ("easytier-windows-x86_64/wintun.dll", b"wintun-dll"),
+                ("easytier-windows-x86_64/WinDivert64.sys", b"windivert"),
+                ("easytier-windows-x86_64/easytier-web.exe", b"web"),
+                ("easytier-windows-x86_64/easytier-web-embed.exe", b"embed"),
+            ] {
+                zw.start_file(name, opts).unwrap();
+                zw.write_all(body).unwrap();
+            }
+            zw.finish().unwrap();
+        }
+
+        let tmp = tempfile::tempdir().unwrap();
+        let (core, cli) = extract_easytier_archive(buf.get_ref(), tmp.path(), true, false).unwrap();
+        assert_eq!(core, tmp.path().join("easytier-core.exe"));
+        assert_eq!(cli, tmp.path().join("easytier-cli.exe"));
+        assert!(tmp.path().join("Packet.dll").is_file());
+        assert!(tmp.path().join("wintun.dll").is_file());
+        assert!(tmp.path().join("WinDivert64.sys").is_file());
+        assert!(!tmp.path().join("easytier-web.exe").exists());
+        assert!(!tmp.path().join("easytier-web-embed.exe").exists());
+        assert!(missing_windows_sidecars_in_dir(tmp.path()).is_empty());
+    }
+
+    #[test]
+    fn detects_missing_windows_sidecars_case_insensitively() {
+        let tmp = tempfile::tempdir().unwrap();
+        assert_eq!(
+            missing_windows_sidecars_in_dir(tmp.path()),
+            vec!["Packet.dll", "wintun.dll"]
+        );
+
+        fs::write(tmp.path().join("packet.dll"), b"dll").unwrap();
+        assert_eq!(
+            missing_windows_sidecars_in_dir(tmp.path()),
+            vec!["wintun.dll"]
+        );
+
+        fs::write(tmp.path().join("WINTUN.DLL"), b"dll").unwrap();
+        assert!(missing_windows_sidecars_in_dir(tmp.path()).is_empty());
     }
 }

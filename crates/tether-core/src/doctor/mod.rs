@@ -49,7 +49,31 @@ pub async fn run_doctor(cfg: &TetherConfig) -> DiagnosticReport {
     let mut fix_actions = Vec::new();
     let platform = current_platform();
 
-    // 1. EasyTier instance, P2P vs Relay, RTT & loss
+    // 1. EasyTier runtime integrity (Windows sidecar DLLs) + instance, P2P vs Relay, RTT & loss
+    let missing_dlls = easytier::missing_windows_runtime_files(cfg);
+    if !missing_dlls.is_empty() {
+        let missing_packet = missing_dlls
+            .iter()
+            .any(|name| name.eq_ignore_ascii_case("Packet.dll"));
+        checks.push(CheckItem {
+            category: "EasyTier".into(),
+            title: "Windows Runtime Libraries".into(),
+            severity: if missing_packet {
+                CheckSeverity::Fail
+            } else {
+                CheckSeverity::Warn
+            },
+            summary: format!(
+                "Missing {} in {}",
+                missing_dlls.join(", "),
+                cfg.bin_dir().display()
+            ),
+            detail: Some(
+                "easytier-core.exe requires Packet.dll (and wintun.dll for TUN mode) in the same directory. Click 'Upgrade EasyTier Core' in Settings, run `tether init`, or re-run install.ps1 to automatically download the complete official EasyTier package.".into(),
+            ),
+        });
+    }
+
     let node_status = easytier::query_node_status_async(cfg).await;
     if !node_status.running {
         checks.push(CheckItem {
