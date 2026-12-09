@@ -352,7 +352,16 @@ const I18N = {
   },
 };
 
-let currentLang = "zh";
+function detectBrowserLanguage() {
+  const langs =
+    Array.isArray(navigator.languages) && navigator.languages.length
+      ? navigator.languages
+      : [navigator.language || ""];
+  const first = String(langs[0] || "").trim().toLowerCase();
+  return first === "zh" || first.startsWith("zh-") || first.startsWith("zh_") ? "zh" : "en";
+}
+
+let currentLang = detectBrowserLanguage();
 let currentTheme = "obsidian-mist";
 let currentSettings = null;
 let latestOverview = null;
@@ -1492,7 +1501,8 @@ async function loadSettings() {
   try {
     const s = await invoke("get_settings");
     currentSettings = s;
-    currentLang = s.language === "en" ? "en" : "zh";
+    currentLang =
+      s.language === "en" || s.language === "zh" ? s.language : detectBrowserLanguage();
     if (s.theme) {
       applyMacTheme(s.theme, false);
     }
@@ -3588,6 +3598,7 @@ async function initPlatformChrome() {
 }
 
 // Boot
+applyI18n();
 initPlatformChrome();
 loadSettings();
 refreshOverview(false);

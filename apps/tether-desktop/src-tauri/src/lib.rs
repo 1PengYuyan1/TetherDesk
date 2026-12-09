@@ -1158,10 +1158,49 @@ struct AppSettings {
     releases_url: String,
 }
 
+fn is_chinese_locale(raw: &str) -> bool {
+    let primary = raw.split(':').next().unwrap_or("").trim();
+    let lower = primary.to_ascii_lowercase();
+    lower == "zh" || lower.starts_with("zh_") || lower.starts_with("zh-")
+}
+
+fn detect_language_from_locale_vars(
+    lc_all: Option<&str>,
+    lc_messages: Option<&str>,
+    language: Option<&str>,
+    lang: Option<&str>,
+) -> String {
+    for candidate in [lc_all, lc_messages, language, lang].into_iter().flatten() {
+        let trimmed = candidate.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        return if is_chinese_locale(trimmed) {
+            "zh".to_string()
+        } else {
+            "en".to_string()
+        };
+    }
+    "auto".to_string()
+}
+
+fn detect_system_language() -> String {
+    let lc_all = std::env::var("LC_ALL").ok();
+    let lc_messages = std::env::var("LC_MESSAGES").ok();
+    let language = std::env::var("LANGUAGE").ok();
+    let lang = std::env::var("LANG").ok();
+    detect_language_from_locale_vars(
+        lc_all.as_deref(),
+        lc_messages.as_deref(),
+        language.as_deref(),
+        lang.as_deref(),
+    )
+}
+
 impl Default for AppSettings {
     fn default() -> Self {
         Self {
-            language: "zh".to_string(),
+            language: detect_system_language(),
             auto_update: true,
             autostart: false,
             theme: default_theme(),
@@ -1372,8 +1411,8 @@ fn load_app_settings() -> AppSettings {
     settings.version = env!("CARGO_PKG_VERSION").to_string();
     settings.releases_url = GITHUB_RELEASES_URL.to_string();
     settings.autostart = is_autostart_enabled();
-    if settings.language != "en" && settings.language != "zh" {
-        settings.language = "zh".to_string();
+    if settings.language != "en" && settings.language != "zh" && settings.language != "auto" {
+        settings.language = detect_system_language();
     }
     if !is_valid_theme(&settings.theme) {
         settings.theme = default_theme();
@@ -2273,6 +2312,34 @@ mod tests {
         assert_eq!(parsed.theme, DEFAULT_THEME);
         assert!(is_valid_theme("aurora-midnight"));
         assert!(!is_valid_theme("unknown-theme"));
+    }
+
+    #[test]
+    fn detects_system_language_from_posix_locale_vars() {
+        assert_eq!(
+            detect_language_from_locale_vars(None, None, None, Some("zh_CN.UTF-8")),
+            "zh"
+        );
+        assert_eq!(
+            detect_language_from_locale_vars(None, None, Some("zh_TW:en_US"), Some("en_US.UTF-8")),
+            "zh"
+        );
+        assert_eq!(
+            detect_language_from_locale_vars(Some("en_US.UTF-8"), None, None, Some("zh_CN.UTF-8")),
+            "en"
+        );
+        assert_eq!(
+            detect_language_from_locale_vars(None, None, None, Some("C.UTF-8")),
+            "en"
+        );
+        assert_eq!(
+            detect_language_from_locale_vars(None, None, None, Some("de_DE.UTF-8")),
+            "en"
+        );
+        assert_eq!(
+            detect_language_from_locale_vars(None, None, None, None),
+            "auto"
+        );
     }
 
     #[test]
