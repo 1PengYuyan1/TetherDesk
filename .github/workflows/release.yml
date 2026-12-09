@@ -179,11 +179,15 @@ jobs:
             libfuse2 \
             desktop-file-utils \
             squashfs-tools \
-            xdg-utils
+            xdg-utils \
+            xz-utils
       - name: Verify container base glibc is 2.35
         run: |
           ldd --version
           ldd --version | head -n 1 | grep -q '2\.35'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
       - name: Install Rust toolchain
         run: |
           curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain stable
